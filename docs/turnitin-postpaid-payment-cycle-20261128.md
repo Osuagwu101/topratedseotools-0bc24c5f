@@ -1,0 +1,7 @@
+# Postpaid cycle reset after a confirmed payment
+
+The restriction counter depended on a later balance read observing both a due threshold and a zero outstanding balance. A settled invoice's older anchor disappeared as soon as it was paid, dropping the count below the threshold without advancing the cycle. The first subsequent check could bring the old paid checks back to the threshold and incorrectly restrict the customer. Invoice generation used the same stale boundary.
+
+Both database functions now derive their boundary from the latest confirmed, allocated settlement that clears all earlier non-void charges. A later partial or failed payment cannot erase that boundary. Explicit later Admin cycle resets still take precedence. Charge amounts, allocations, payment records, invoices and check histories are not modified by these migrations. Existing function privileges and row-level security are unchanged.
+
+Validated against the affected account: blocked changed from true to false, the count changed from five to one, the threshold stayed five, and the outstanding charge stayed NGN 2,000. Payment, charge and submission record fingerprints were identical before and after the fix. The full-payment function patch was verified transactionally and rolled back before application; all seven read-only boundary regression cases pass, including partial/failed payments and the fourth/fifth new check. Both migrations are applied to production; no web-server restart is required.
