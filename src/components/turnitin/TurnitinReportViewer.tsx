@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowLeft, CheckCircle2, ChevronDown, Download, Eye, FileText, Filter, LoaderCircle, ZoomIn, ZoomOut } from "lucide-react";
 import { getMyTurnitinReportDownload } from "@/lib/turnitin.functions";
+import { downloadTurnitinFile } from "@/lib/turnitin-file-download";
 import { applyMyTurnitinViewerFilters, getMyTurnitinInteractiveReport, getMyTurnitinViewerPageImage } from "@/lib/turnitin-viewer.functions";
 import type { OriginalityViewerFilters } from "@/lib/turnitin-originality.server";
 
@@ -238,10 +239,7 @@ export function TurnitinReportViewer({ jobId }: { jobId: string }) {
     setDownloading(true); setProblem(null);
     try {
       const link = await getMyTurnitinReportDownload({ data: { reportId: data.similarityReportId } });
-      const node = document.createElement("a");
-      node.href = link.url;
-      node.download = link.filename;
-      document.body.appendChild(node); node.click(); node.remove();
+      await downloadTurnitinFile(link);
     } catch (e) {
       setProblem(e instanceof Error ? e.message : "Unable to download the report.");
     } finally { setDownloading(false); }

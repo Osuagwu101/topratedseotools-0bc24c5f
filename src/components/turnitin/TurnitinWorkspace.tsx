@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { downloadTurnitinFile } from "@/lib/turnitin-file-download";
 import { trackPurchase } from "@/lib/marketing/track";
 import { buildEventId } from "@/lib/marketing/config";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -595,18 +596,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
         data: { reportId: report.id },
       });
 
-      // The signed storage URL is generated with Content-Disposition:
-      // attachment, so the browser downloads the PDF instead of opening its
-      // PDF viewer in a new tab. This avoids the Firefox "not responding"
-      // pause seen when large reports are opened inline.
-      const link = document.createElement("a");
-      link.href = result.url;
-      link.download = result.filename;
-      link.rel = "noopener";
-      link.style.display = "none";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+      await downloadTurnitinFile(result);
     } catch (error) {
       setDownloadError(
         error instanceof Error ? error.message : "Could not download this report.",
@@ -621,14 +611,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
     setDownloadingOriginal(jobId);
     try {
       const result = await getMyTurnitinOriginalDownload({ data: { jobId } });
-      const link = document.createElement("a");
-      link.href = result.url;
-      link.download = result.filename;
-      link.rel = "noopener";
-      link.style.display = "none";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+      await downloadTurnitinFile(result);
     } catch (error) {
       setDownloadError(error instanceof Error ? error.message : "Could not download the original submission.");
     } finally {
