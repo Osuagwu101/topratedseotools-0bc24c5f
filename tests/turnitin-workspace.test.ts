@@ -165,10 +165,10 @@ assert(
 
 assert(
   funcs.includes("download: filename") &&
-    workspace.includes('document.createElement("a")') &&
-    workspace.includes("link.download = result.filename") &&
+    workspace.includes("await downloadTurnitinFile(result)") &&
+    readFileSync("src/lib/turnitin-file-download.ts", "utf8").includes("link.download = file.filename") &&
     !workspace.includes('window.open(result.url'),
-  "report buttons use direct attachment downloads instead of opening the PDF viewer in a new tab",
+  "report buttons use named downloads instead of opening the PDF viewer in a new tab",
 );
 
 assert(
