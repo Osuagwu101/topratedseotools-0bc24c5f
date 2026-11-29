@@ -1,6 +1,17 @@
 import { historyBranchMessages, type HistorySnapshot } from "./chatgpt-history-model";
 import { attachmentFileIds, providerFileId } from "./chatgpt-file-reference-model";
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+/** A provider-issued first-party content link, never a client-supplied ownership claim. */
+export function providerDownloadFileId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  try {
+    const u = new URL(raw, "https://chatgpt.com");
+    if (u.origin !== "https://chatgpt.com" || u.username || u.password) return null;
+    const id = u.pathname === "/backend-api/estuary/content" ? u.searchParams.get("id") :
+      u.pathname.match(/^\/backend-api\/files\/download\/(file[-_][A-Za-z0-9_-]+)$/)?.[1];
+    return providerFileId(id) ?? null;
+  } catch { return null; }
+}
 export type AttachmentRef = {
   key: string;
   messageId: string;
