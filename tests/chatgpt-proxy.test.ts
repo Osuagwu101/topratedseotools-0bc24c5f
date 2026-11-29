@@ -358,6 +358,8 @@ assert(
     headers: {
       authorization: "Bearer test-access-token",
       "oai-device-id": "dev-1",
+      "chatgpt-project-id": "g-p-"+"a".repeat(32),
+      "chatgpt-conv-owner-id": "user-owner",
       "oai-client-version": "prod-abc",
       "openai-sentinel-chat-requirements-token": "req-1",
       "openai-sentinel-proof-token": "proof-1",
@@ -369,9 +371,11 @@ assert(
   assert(up.get("authorization") === "Bearer test-access-token", "forwards ChatGPT bearer token to chatgpt.com");
   assert(up.get("oai-device-id") === "dev-1" && up.get("oai-client-version") === "prod-abc", "forwards oai-* client headers");
   assert(up.get("openai-sentinel-chat-requirements-token") === "req-1" && up.get("openai-sentinel-proof-token") === "proof-1", "forwards sentinel headers");
+  assert(up.get("chatgpt-project-id") === "g-p-"+"a".repeat(32) && up.get("chatgpt-conv-owner-id") === "user-owner", "preserves shared project context");
   assert(up.get("cookie") === "__Secure-next-auth.session-token=abc", "never forwards the browser's own cookies");
   assert(up.get("x-forwarded-for") === null, "does not forward unrelated headers");
   const asset = upstreamHeaders(req, "", "https://cdn.oaistatic.com", false);
+  assert(asset.get("chatgpt-project-id") === null && asset.get("chatgpt-conv-owner-id") === null, "never sends project context to asset hosts");
   assert(asset.get("authorization") === null && asset.get("oai-device-id") === null, "never sends bearer/client headers to asset hosts");
   assert(isForwardedChatGPTClientHeader("Authorization") && !isForwardedChatGPTClientHeader("cookie"), "header allow-list is case-insensitive and excludes cookies");
 }

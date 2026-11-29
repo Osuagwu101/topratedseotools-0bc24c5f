@@ -24,15 +24,22 @@ sessions.forEach((s,i)=>s.token_hash=hashChatGPTProxyToken(String(i+1).repeat(43
 const P1="g-p-"+"a".repeat(32),P2="g-p-"+"b".repeat(32),P3="g-p-"+"c".repeat(32);
 tables.chatgpt_project_grants=[{provider_account_key:"account_1",project_id:P1,user_id:"writer-one"}];
 const {forgetProjectGrantCache,rememberCreatedProject}=await import("../src/lib/chatgpt-isolation.server");
+const C1="11111111-1111-4111-8111-111111111111";
+tables.chatgpt_project_conversations=[{provider_account_key:"account_1",project_id:P1,conversation_id:C1}];
 const calls:any[]=[];const realFetch=globalThis.fetch;
 globalThis.fetch=(async(input:any,init:any)=>{
  const path=new URL(String(input)).pathname;calls.push(path);
+ if(path==="/backend-api/conversation/"+C1){
+  const h=new Headers(init.headers);
+  if(h.get("chatgpt-project-id")!==P1||h.get("chatgpt-conv-owner-id")!=="user-project-owner")return Response.json({detail:{code:"conversation_inaccessible"}},{status:404});
+  return Response.json({conversation_id:C1,title:"Shared plot",mapping:{node:{message:{content:{parts:["Shared project content"]}}}}});
+ }
  if(path==="/api/auth/session")return Response.json({accessToken:"test-server-token"});
  if(path==="/backend-api/gizmos"&&init.method==="POST")return Response.json({gizmo:{gizmo:{id:P3,display:{name:"Created by writer"}}}});
  if(path.includes("/gizmos/"))return Response.json({items:[P1,P2,P3].map(id=>({gizmo:{gizmo:{id,display:{name:id===P2?"Private upstream project":"Permitted project"}}}}))});
  return Response.json({items:[]});
 }) as typeof fetch;
-function req(i:number,path:string,body?:object){return new Request(origin+path,{method:body?"POST":"GET",headers:{Cookie:"trst_cg_proxy="+String(i+1).repeat(43)+"; trst_cg_device="+String(i+1).repeat(32),Origin:origin,Accept:"application/json","Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});}
+function req(i:number,path:string,body?:object,headers:Record<string,string>={}){return new Request(origin+path,{method:body?"POST":"GET",headers:{Cookie:"trst_cg_proxy="+String(i+1).repeat(43)+"; trst_cg_device="+String(i+1).repeat(32),Origin:origin,Accept:"application/json","Content-Type":"application/json",...headers},body:body?JSON.stringify(body):undefined});}
 try {
  const sidebar="/backend-api/gizmos/snorlax/sidebar";
  const first=await handle(req(0,sidebar));assert.equal(first.status,200);const view=await first.json();
@@ -43,6 +50,19 @@ try {
  assert.equal((await handle(req(1,`/backend-api/gizmos/${P1}/conversations`))).status,404);
  assert.equal((await handle(req(0,"/backend-api/f/conversation",{gizmo_id:P2}))).status,404);
  assert.equal(calls.length,before);
+ // Real provider behavior: the same shared chat fails without context and
+ // opens with native project/owner context, after local ownership checks.
+ const chatPath="/backend-api/conversation/"+C1;
+ assert.equal((await handle(req(0,chatPath))).status,404);
+ const context={"chatgpt-project-id":P1,"chatgpt-conv-owner-id":"user-project-owner"};
+ const opened=await handle(req(0,chatPath,undefined,context));
+ assert.equal(opened.status,200);assert.equal((await opened.json()).mapping.node.message.content.parts[0],"Shared project content");
+ before=calls.length;
+ assert.equal((await handle(req(1,chatPath,undefined,context))).status,404);
+ assert.equal((await handle(req(0,chatPath,undefined,{...context,"chatgpt-project-id":P2}))).status,404);
+ assert.equal((await handle(req(0,chatPath,undefined,{"chatgpt-conv-owner-id":"user-project-owner"}))).status,404);
+ assert.equal((await handle(req(0,chatPath,undefined,{...context,"chatgpt-project-id":"invalid"}))).status,404);
+ assert.equal(calls.length,before,"Rejected project context never reaches the provider");
  const created=await handle(req(0,"/backend-api/gizmos",{name:"My new project",type:"snorlax"}));assert.equal(created.status,200);
  assert.equal((await created.json()).gizmo.gizmo.id,P3);
  assert(tables.chatgpt_project_grants.some((x:any)=>x.project_id===P3&&x.user_id==="writer-one"&&x.provider_account_key==="account_1"));
