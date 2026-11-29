@@ -6,6 +6,7 @@ import {
   boundedBytes,
   signedAssetUrl,
   MAX_ATTACHMENT_BYTES,
+  providerDownloadFileId,
   type AttachmentRef,
 } from "./chatgpt-attachment-model";
 import { HistoryContextError, validSnapshot, type HistorySnapshot } from "./chatgpt-history-model";
@@ -474,8 +475,21 @@ export async function claimOwnedGeneratedFile(
   if (!response.ok) return false;
   const snapshot = await response.json();
   if (!validSnapshot(snapshot, conversationId)) return false;
-  if (!attachmentRefs(snapshot).some((r) => r.fileId === fileId && r.role === "assistant"))
-    return false;
+  const refs = attachmentRefs(snapshot).filter((r) => r.role === "assistant");
+  let proven = refs.some((r) => r.fileId === fileId);
+  // Sandbox links carry a path, not the generated provider file ID. Resolve
+  // only visible assistant references from this writer's verified conversation.
+  const signal = AbortSignal.timeout(20000);
+  for (const ref of refs.filter((r) => r.kind === "download").slice(-8)) {
+    if (proven) break;
+    const url = new URL("https://chatgpt.com/backend-api/conversation/" + conversationId + "/interpreter/download");
+    url.search = new URLSearchParams({ message_id: ref.messageId, sandbox_path: ref.path! }).toString();
+    const resolved = await fetch(url, { headers: h, redirect: "manual", signal });
+    if (!resolved.ok || !resolved.headers.get("content-type")?.includes("application/json")) continue;
+    const info = await resolved.json();
+    proven = providerDownloadFileId(info.download_url ?? info.url) === fileId;
+  }
+  if (!proven) return false;
   await registerWriterFile(userId, identity, fileId);
   return true;
 }

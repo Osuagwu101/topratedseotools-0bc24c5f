@@ -37,6 +37,7 @@ const {savedThread,saveSnapshot,savedHistoryItems,claimHistoryResume,threadForAl
 sessions.forEach((s,i)=>s.token_hash=hashChatGPTProxyToken(String(i+1).repeat(43)));
 let offline=false;const snapshots=new Map<string,any>();let nextId=chatA;const upstreamBodies:any[]=[];
 function snapshot(id:string,prompt:string,answer:string) {const root=randomUUID(),u=randomUUID(),a=randomUUID();return {id,conversation_id:id,title:prompt,create_time:1,update_time:Date.now()/1000,current_node:a,mapping:{[root]:{id:root,parent:null,children:[u],message:null},[u]:{id:u,parent:root,children:[a],message:{id:u,author:{role:'user'},content:{content_type:'text',parts:[prompt]}}},[a]:{id:a,parent:u,children:[],message:{id:a,author:{role:'assistant'},content:{content_type:'text',parts:[answer]}}}}};}
+const sandboxLinks=new Map<string,string>();
 const providerFiles=new Map<string,Uint8Array>(),signedUploads=new Map<string,string>();let uploadCounter=0;
 const realFetch=globalThis.fetch;
 globalThis.fetch=(async(input:any,init:any)=>{
@@ -48,6 +49,7 @@ globalThis.fetch=(async(input:any,init:any)=>{
   if(init?.method==='PUT')providerFiles.set(signedUploads.get(url.pathname)!,new Uint8Array(init.body));
   return init?.method==='PUT'?new Response(null,{status:201}):new Response(providerFiles.get(url.pathname.slice(1))!,{headers:{'Content-Type':url.pathname.includes('image')?'image/png':'application/octet-stream'}});
  }
+ if(url.pathname==='/backend-api/estuary/content'&&['file_generated_document','file_fresh_document'].includes(url.searchParams.get('id')??''))return new Response('generated-document-bytes',{headers:{'Content-Type':'application/octet-stream'}});
  if(url.pathname==='/backend-api/estuary/content')return new Response(null,{status:302,headers:{Location:'https://uploads.blob.core.windows.net/'+url.searchParams.get('id')}});
  if(url.pathname==='/backend-api/files'&&init?.method==='POST') {
   const id='file_qa_'+(++uploadCounter),path='/upload-'+uploadCounter;signedUploads.set(path,id);
@@ -59,6 +61,7 @@ globalThis.fetch=(async(input:any,init:any)=>{
  if(/^\/backend-api\/files\/file[-_][^/]+\/download$/.test(url.pathname)) {
   const id=url.pathname.split('/')[3];return providerFiles.has(id)?Response.json({download_url:'https://chatgpt.com/backend-api/estuary/content?id='+id}):new Response('',{status:404});
  }
+ if(url.pathname.includes('/interpreter/download')){const id=sandboxLinks.get(url.pathname+'?'+url.searchParams.toString());if(id)return Response.json({download_url:'https://chatgpt.com/backend-api/estuary/content?id='+id+'&cid=1'});}
  if(url.pathname.includes('/interpreter/download'))return new Response('generated-result-marker',{headers:{'Content-Type':'text/plain'}});
  if(url.pathname==='/backend-api/f/conversation') {
   const body=JSON.parse(init.body instanceof ArrayBuffer?new TextDecoder().decode(init.body):init.body);upstreamBodies.push(body);
@@ -208,7 +211,36 @@ try {
  tables.chatgpt_conversation_owners.push({conversation_id:generatedChat,provider_account_key:'account_1',user_id:userA});
  assert(!await claimOwnedGeneratedFile(userB,'race-identity',generatedId,generatedChat,'account_1',new Headers()));
  assert(await claimOwnedGeneratedFile(userA,'race-identity',generatedId,generatedChat,'account_1',new Headers()));
- const {signedAssetUrl,boundedBytes,attachmentRefs}=await import('../src/lib/chatgpt-attachment-model');
+ const {signedAssetUrl,boundedBytes,attachmentRefs,providerDownloadFileId}=await import('../src/lib/chatgpt-attachment-model');
+ // A generated Word document has only a sandbox path in the transcript. Its
+ // separate provider file ID appears when the native download URL is resolved.
+ const sandboxChat=randomUUID(),sandboxSnap=snapshot(sandboxChat,'make a document','[Download](sandbox:/mnt/data/chapter.docx)');
+ const messageId=sandboxSnap.mapping[sandboxSnap.current_node].message.id,sandboxFile='file_generated_document';
+ snapshots.set(sandboxChat,sandboxSnap);tables.chatgpt_conversation_owners.push({conversation_id:sandboxChat,provider_account_key:'account_1',user_id:userA});
+ const lookup='/backend-api/conversation/'+sandboxChat+'/interpreter/download?'+new URLSearchParams({message_id:messageId,sandbox_path:'/mnt/data/chapter.docx'});
+ sandboxLinks.set(lookup,sandboxFile);
+ // Old cached links have an opaque cid and must use the owned conversation
+ // Referer plus an authoritative provider resolution, never a filename claim.
+ const content='/backend-api/estuary/content?id='+sandboxFile+'&cid=1';
+ const referer={Referer:origin+'/c/'+sandboxChat};
+ assert.equal((await handle(req(1,content,undefined,referer))).status,404);
+ assert.equal((await handle(req(0,content.replace(sandboxFile,'file_unrelated_document'),undefined,referer))).status,404);
+ assert.equal((await handle(req(0,content,undefined,referer))).status,200);
+ assert(!await claimOwnedGeneratedFile(userB,'sandbox-proof',sandboxFile,sandboxChat,'account_1',new Headers()));
+ assert(await claimOwnedGeneratedFile(userA,'sandbox-proof',sandboxFile,sandboxChat,'account_1',new Headers()));
+ // Fresh native lookups register the exact returned file before Chrome starts
+ // its binary download, which may omit Referer entirely.
+ const freshFile='file_fresh_document';sandboxLinks.set(lookup,freshFile);
+ assert.equal((await handle(req(1,lookup))).status,404);
+ assert.equal((await handle(req(0,lookup))).status,200);
+ const freshContent='/backend-api/estuary/content?id='+freshFile+'&cid=1';
+ assert.equal((await handle(req(0,freshContent))).status,200);
+ assert.equal((await handle(req(1,freshContent))).status,404);
+ assert.equal(providerDownloadFileId('https://evil.example/backend-api/estuary/content?id='+freshFile),null);
+ assert.equal(providerDownloadFileId('https://chatgpt.com@evil.example/backend-api/estuary/content?id='+freshFile),null);
+ assert.equal(providerDownloadFileId('/backend-api/estuary/content?id=not-a-provider-file'),null);
+ assert.equal(providerDownloadFileId('/backend-api/estuary/content?id='+freshFile),freshFile);
+
  // Native image generation returns visible tool messages using sediment:// pointers.
  const toolImage='file_tool_image',toolChat=randomUUID(),toolSnap=snapshot(toolChat,'make a flyer','Done');
  const toolNode=randomUUID(),finalNode=toolSnap.mapping[toolSnap.current_node],parentNode=finalNode.parent;

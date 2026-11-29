@@ -13,7 +13,7 @@ import {durableHistoryEnabled,threadForAlias,historyLink,captureConversation,cap
 import {historyPage,historyRoute,historyBootstrap} from './chatgpt-history-ui.server';
 import {applyChatGptBootstrapPolicy,applyChatGptWriterModelPolicy,clampChatGptRequestEffort,requestUsesDisabledChatGptModel} from "./chatgpt-model-policy";
 import {continuationBody,HistoryContextError,mergeHistoryPage} from './chatgpt-history-model';
-import {imagePointerFileId} from './chatgpt-attachment-model';
+import {imagePointerFileId,providerDownloadFileId} from './chatgpt-attachment-model';
 import {attachmentFileIds,createdUploadFileId} from './chatgpt-file-reference-model';
 import {chatGptAccountAuthorization,chatGptAccountSession,ChatGptLoginExpiredError} from "./chatgpt-account-auth.server";
 import {chatGptAccountMatches,isChatGptProviderAccount,type ChatGptProviderAccount} from "./chatgpt-account-policy";
@@ -1294,7 +1294,8 @@ export async function handleChatGPTProxyRequest(request: Request) {
      const fileId=filePath?.[1]??(target.pathname==='/backend-api/estuary/content'?target.searchParams.get('id'):null);
      if(fileId && !await ownsWriterFile(writerId,historyIdentity,fileId)) {
       console.warn('[chatgpt-files] file not owned by this writer',request.method,target.pathname.replace(/file[-_][A-Za-z0-9_-]+/g,'file-{id}'),writerId.slice(0,8),account);
-      const conversation=target.searchParams.get('conversation_id')??target.searchParams.get('cid')??conversationIdFromDocumentPath(new URL(request.headers.get('referer')??request.url).pathname.replace(proxyBase,''));
+      // Estuary's cid is often an opaque value (e.g. 1), not a conversation.
+      const conversation=[target.searchParams.get('conversation_id'),target.searchParams.get('cid'),conversationIdFromDocumentPath(new URL(request.headers.get('referer')??request.url).pathname.replace(proxyBase,''))].find(id=>id&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id));
       if(request.method!=='GET'||!conversation||!await claimOwnedGeneratedFile(writerId,historyIdentity,fileId,conversation,account,providerHeaders))return jsonResponse({detail:'File not found'},404);
      }
      if(request.method==='GET' && /^\/backend-api\/files\/?$/.test(target.pathname))return jsonResponse({detail:'Open Saved chats to view your private files.'},403);
@@ -1500,6 +1501,16 @@ export async function handleChatGPTProxyRequest(request: Request) {
 
   if (isRewriteableText) {
     const text = await upstream.text();
+    if (durable && attachmentStorageEnabled() && historyIdentity && upstream.ok && request.method === 'GET' && isChatGptOrigin &&
+        /^\/backend-api\/conversation\/[0-9a-f-]{36}\/interpreter\/download\/?$/i.test(target.pathname) && contentType.includes('application/json')) {
+      // The conversation gate above already verified access. Record only the
+      // file ID issued by this successful provider download lookup, so Chrome's
+      // subsequent download can work even when it sends no Referer header.
+      try {
+        const info=JSON.parse(text),fileId=providerDownloadFileId(info.download_url??info.url);
+        if(fileId) await registerWriterFile(writerId,historyIdentity,fileId);
+      } catch { return unavailable(request); }
+    }
     if(durable && historyIdentity && upstream.ok && request.method==='GET' && /^\/backend-api\/conversation\/[0-9a-f-]{36}\/?$/i.test(target.pathname)) {
       try {
         const {saveSnapshot}=await import('./chatgpt-history.server');
