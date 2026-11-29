@@ -7,7 +7,7 @@ import {
   isChatGptSignInPath,
   type ChatGptAccessReference,
 } from "./chatgpt-access-notice";
-import { applyProjectAccess, buildProjectAccess, createdProjectId, NO_PROJECT_ACCESS, projectOfConversationListPath, touchesHiddenProject, type ProjectAccess } from "./chatgpt-project-access";
+import { applyProjectAccess, buildProjectAccess, createdProjectId, isProjectId, NO_PROJECT_ACCESS, projectOfConversationListPath, touchesHiddenProject, type ProjectAccess } from "./chatgpt-project-access";
 import {attachmentStorageEnabled,attachmentRows,restoreAttachments,scheduleAttachmentCapture,registerWriterFile,ownsWriterFile,claimOwnedGeneratedFile} from './chatgpt-attachments.server';
 import {durableHistoryEnabled,threadForAlias,historyLink,captureConversation,captureHistoryStream,savedHistoryItems,historyResume,finishHistoryResume,claimHistoryResume} from './chatgpt-history.server';
 import {historyPage,historyRoute,historyBootstrap} from './chatgpt-history-ui.server';
@@ -832,6 +832,8 @@ export function isForwardedChatGPTClientHeader(name: string) {
   const lower = name.toLowerCase();
   return (
     lower === "authorization" ||
+    lower === "chatgpt-project-id" ||
+    lower === "chatgpt-conv-owner-id" ||
     CHATGPT_FORWARDED_HEADER_PREFIXES.some((prefix) => lower.startsWith(prefix))
   );
 }
@@ -1135,7 +1137,13 @@ export async function handleChatGPTProxyRequest(request: Request) {
     } catch {
       return unavailable(request);
     }
-    if (touchesHiddenProject(projectAccess, target.pathname + target.search, bodyText)) {
+    // Shared project reads require both native context headers. Validate the
+    // project before forwarding them; headers must not bypass writer grants.
+    const headerProject = request.headers.get("chatgpt-project-id");
+    const headerOwner = request.headers.get("chatgpt-conv-owner-id");
+    if ((headerProject !== null && (!isProjectId(headerProject) || !projectAccess.granted.has(headerProject.toLowerCase()))) ||
+        (headerOwner !== null && !headerProject) ||
+        touchesHiddenProject(projectAccess, target.pathname + target.search, bodyText)) {
       if (isDocument) {
         const h = standardHeaders();
         h.set("Location", `${proxyBase}/`);
@@ -1159,7 +1167,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
       if (project && projectAccess.granted.has(project)) sharedProjectChats.add(addressed);
       const allowed = (owner === writerId || sharedProjectChats.has(addressed)) && !(project && !projectAccess.granted.has(project));
       // A client-provided ID cannot claim an existing untracked provider chat.
-      if (!allowed) {
+      if (!allowed || (headerProject && project && headerProject.toLowerCase() !== project.toLowerCase())) {
         if (isDocument) {
           const h = standardHeaders();
           h.set("Location", `${proxyBase}/`);
