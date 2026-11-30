@@ -1,3 +1,4 @@
+import { allPostpaidRows } from "./turnitin-postpaid-ledger";
 import { randomBytes } from "node:crypto";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
@@ -82,11 +83,11 @@ async function assertPostpaidAccount(
 }
 
 async function outstandingNgn(admin: AdminClient, userId: string): Promise<number> {
-  const { data, error } = await admin
+  const { data, error } = await allPostpaidRows(() => admin
     .from("turnitin_postpaid_charges")
-    .select("amount_ngn, paid_amount_ngn, status")
+    .select("amount_ngn, paid_amount_ngn, status", { count: "exact" })
     .eq("user_id", userId)
-    .in("status", ["unpaid", "partially_paid"]);
+    .in("status", ["unpaid", "partially_paid"]));
 
   if (error) throw new Error(error.message);
   return (data ?? []).reduce(
@@ -609,27 +610,20 @@ export const adminGetTurnitinPostpaidLedger = createServerFn({ method: "POST" })
     const admin = await adminClient();
 
     const [chargesRes, settlementsRes, allocationsRes] = await Promise.all([
-      admin
+      allPostpaidRows(() => admin
         .from("turnitin_postpaid_charges")
-        .select(
-          "id, job_id, rate_ngn, amount_ngn, paid_amount_ngn, status, charged_at, voided_at, void_reason",
-        )
+        .select("id, job_id, rate_ngn, amount_ngn, paid_amount_ngn, status, charged_at, voided_at, void_reason", { count: "exact" })
         .eq("user_id", data.userId)
-        .order("charged_at", { ascending: false })
-        .limit(200),
-      admin
+        .order("charged_at", { ascending: false })),
+      allPostpaidRows(() => admin
         .from("turnitin_postpaid_settlements")
-        .select(
-          "id, amount_ngn, allocated_amount_ngn, method, status, payment_gateway, payment_reference, recorded_by, note, confirmed_at, created_at",
-        )
+        .select("id, amount_ngn, allocated_amount_ngn, method, status, payment_gateway, payment_reference, recorded_by, note, confirmed_at, created_at", { count: "exact" })
         .eq("user_id", data.userId)
-        .order("created_at", { ascending: false })
-        .limit(200),
-      admin
+        .order("created_at", { ascending: false })),
+      allPostpaidRows(() => admin
         .from("turnitin_postpaid_allocations")
-        .select("id, settlement_id, charge_id, amount_ngn, allocated_at")
-        .order("allocated_at", { ascending: false })
-        .limit(1000),
+        .select("id, settlement_id, charge_id, amount_ngn, allocated_at", { count: "exact" })
+        .order("allocated_at", { ascending: false })),
     ]);
 
     if (chargesRes.error) throw new Error(chargesRes.error.message);
@@ -638,7 +632,7 @@ export const adminGetTurnitinPostpaidLedger = createServerFn({ method: "POST" })
 
     const charges = (chargesRes.data ?? []) as Array<any>;
     const jobIds = Array.from(
-      new Set(charges.map((row) => String(row.job_id)).filter(Boolean)),
+      new Set(charges.slice(0, 200).map((row) => String(row.job_id)).filter(Boolean)),
     );
     const jobNames = new Map<string, string>();
     if (jobIds.length > 0) {
@@ -655,7 +649,7 @@ export const adminGetTurnitinPostpaidLedger = createServerFn({ method: "POST" })
       }
     }
 
-    const chargeIds = new Set(charges.map((row) => String(row.id)));
+    const chargeIds = new Set(charges.slice(0, 200).map((row) => String(row.id)));
     const allocations = (allocationsRes.data ?? []).filter((row: any) =>
       chargeIds.has(String(row.charge_id)),
     );
@@ -685,7 +679,7 @@ export const adminGetTurnitinPostpaidLedger = createServerFn({ method: "POST" })
         outstandingNgn,
         paidNgn,
       },
-      charges: charges.map((row) => ({
+      charges: charges.slice(0, 200).map((row) => ({
         id: String(row.id),
         jobId: String(row.job_id),
         documentName: jobNames.get(String(row.job_id)) ?? "Turnitin check",
@@ -697,7 +691,7 @@ export const adminGetTurnitinPostpaidLedger = createServerFn({ method: "POST" })
         voidedAt: row.voided_at ? String(row.voided_at) : null,
         voidReason: row.void_reason ? String(row.void_reason) : null,
       })),
-      settlements: (settlementsRes.data ?? []).map((row: any) => ({
+      settlements: (settlementsRes.data ?? []).slice(0, 200).map((row: any) => ({
         id: String(row.id),
         amountNgn: Number(row.amount_ngn),
         allocatedAmountNgn: Number(row.allocated_amount_ngn),

@@ -1,3 +1,4 @@
+import { allPostpaidRows } from "./turnitin-postpaid-ledger";
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
@@ -29,10 +30,9 @@ export const adminRecordPostpaidPayment = createServerFn({ method: "POST" })
     if (note.length < 3 || note.length > 1000) throw new Error("Enter a note (for example the bank reference), 3 to 1000 characters.");
 
     // Admin may record a verified partial or full offline payment; customer checkout remains full-only.
-    const existing = await db.from("turnitin_postpaid_charges")
-      .select("amount_ngn,paid_amount_ngn,status").eq("user_id", data.userId).limit(5001);
+    const existing = await allPostpaidRows(() => db.from("turnitin_postpaid_charges")
+      .select("amount_ngn,paid_amount_ngn,status", { count: "exact" }).eq("user_id", data.userId));
     if (existing.error) throw new Error("Unable to verify the customer's outstanding balance.");
-    if ((existing.data ?? []).length >= 5001) throw new Error("Please contact support to reconcile this large account before recording payment.");
     const outstanding = (existing.data ?? [])
       .filter((c: any) => c.status !== "void")
       .reduce((total: number, c: any) =>

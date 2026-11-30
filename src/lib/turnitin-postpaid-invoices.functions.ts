@@ -1,3 +1,4 @@
+import { allPostpaidRows } from "./turnitin-postpaid-ledger";
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
@@ -34,24 +35,22 @@ export const getMyTurnitinPostpaidInvoiceOverview = createServerFn({ method: "GE
       admin.from("turnitin_postpaid_cycle_invoices")
         .select("id,invoice_ref,issued_at,due_at,file_count,amount_due_ngn,trigger_mode,trigger_reason")
         .eq("user_id", userId).order("issued_at", { ascending: false }).limit(100),
-      admin.from("turnitin_postpaid_charges")
-        .select("id,amount_ngn,paid_amount_ngn,status")
-        .eq("user_id", userId).limit(5000),
+      allPostpaidRows(() => admin.from("turnitin_postpaid_charges")
+        .select("id,amount_ngn,paid_amount_ngn,status", { count: "exact" })
+        .eq("user_id", userId)),
       admin.from("profiles").select("full_name").eq("id",userId).maybeSingle(),
     ]);
     if (invoiceRes.error || chargeRes.error) throw new Error(invoiceRes.error?.message ?? chargeRes.error?.message);
     const allCharges = chargeRes.data ?? [];
-    if (allCharges.length >= 5000) throw new Error("Billing history is too large to verify safely.");
     const chargeById = new Map(allCharges.map((c: any) => [c.id,c]));
     const invoicesRaw = invoiceRes.data ?? [];
     const ids = invoicesRaw.map((i: any) => i.id);
     const { data: lines, error: linesError } = ids.length
-      ? await admin.from("turnitin_postpaid_cycle_invoice_lines")
-        .select("invoice_id,charge_id,job_id,rate_ngn_at_use,amount_ngn,used_at")
-        .in("invoice_id",ids).limit(5000)
-      : { data: [], error: null };
+      ? await allPostpaidRows(() => admin.from("turnitin_postpaid_cycle_invoice_lines")
+        .select("invoice_id,charge_id,job_id,rate_ngn_at_use,amount_ngn,used_at", { count: "exact" })
+        .in("invoice_id",ids)
+      ): { data: [], error: null };
     if (linesError) throw new Error(linesError.message);
-    if ((lines ?? []).length >= 5000) throw new Error("Invoice lines exceed the safe reading limit.");
     const byInvoice = new Map<string,any[]>();
     for (const l of lines ?? []) {
       const arr=byInvoice.get(l.invoice_id)??[];

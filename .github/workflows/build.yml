@@ -32,6 +32,9 @@ jobs:
       - name: QuillBot refresh-token sessions
         run: bun tests/quillbot-refresh-session.test.ts
 
+      - name: Complete Postpaid ledger and balance consistency
+        run: bun test tests/turnitin-postpaid-ledger.test.ts
+
       - name: Turnitin customer postpaid controls
         run: node --test tests/turnitin-customer-postpaid-controls.test.mjs
 
