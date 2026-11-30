@@ -1,3 +1,4 @@
+import {OneClickDeviceControlsCard} from "@/components/admin/OneClickDeviceControlsCard";
 import {GrammarlyControlsCard} from "@/components/admin/GrammarlyControlsCard";
 /**
  * Admin — single customer page. Shows details, assigned tools, active vs
@@ -176,6 +177,7 @@ function CustomerPage() {
             <ChatGptControlsCard userId={userId} />
             <ClaudeControlsCard userId={userId} />
             <GrammarlyControlsCard userId={userId} />
+            <OneClickDeviceControlsCard userId={userId} />
 
             {/* Subscriptions */}
             <div className="mt-6 overflow-hidden rounded-2xl border bg-card">

@@ -151,29 +151,15 @@ export const adminResetStealthWriterDevices = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const admin = await assertAdmin(context);
 
-    const { error } = await admin
-      .from("stealthwriter_devices")
-      .delete()
-      .eq("user_id", data.userId);
-    if (error) throw new Error(error.message);
-
-    await admin
-      .from("stealthwriter_proxy_sessions")
-      .update({ status: "revoked" })
-      .eq("user_id", data.userId)
-      .in("status", ["issued", "active"]);
-
-    const { reactivateTopRatedAccount } = await import(
-      "@/lib/stealthwriter-controls.server"
-    );
-    await reactivateTopRatedAccount(data.userId);
+    const {error}=await admin.rpc("reset_oneclick_tool_devices",{_tool:"stealthwriter",_user_id:data.userId});
+    if(error)throw new Error(error.message);
 
     await logAdminActivity(context, {
       action: "stealthwriter.customer_devices_reset",
       area: "customers",
       target_type: "user",
       target_id: data.userId,
-      details: "Registered StealthWriter devices cleared and the full TopRatedSEOTools account reactivated.",
+      details: "Registered StealthWriter devices cleared and StealthWriter access reactivated.",
     });
 
     return { ok: true };

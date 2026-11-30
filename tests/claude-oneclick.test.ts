@@ -127,7 +127,7 @@ const fileOwners: any[] = [
   { file_id: "someone-elses-file", user_id: "writer-b", organization_id: org, provider_account_key: "account_1" },
 ];
 const db = {
-  async rpc(){return {data:{allowed:true,limit:25,used:1,remaining:24},error:null};},
+  async rpc(name:string){return {data:name==="register_oneclick_device"?true:{allowed:true,limit:25,used:1,remaining:24},error:null};},
   from(table: string) {
     const filters: Record<string, unknown> = {};
     let inList: string[] | null = null;

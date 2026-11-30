@@ -344,9 +344,9 @@ assert(
   "admin can change feature limits/access and reset devices",
 );
 assert(
-  adminFns.includes("reactivateTopRatedAccount") &&
-    adminFns.includes("full TopRatedSEOTools account reactivated"),
-  "device reset reactivates the full customer account",
+  adminFns.includes("reset_oneclick_tool_devices") &&
+    adminFns.includes("StealthWriter access reactivated."),
+  "device reset reactivates only StealthWriter access",
 );
 assert(
   authMiddleware.includes("account_status") &&
@@ -365,15 +365,10 @@ assert(
     loginRoute.includes("setAccountBanned(true)"),
   "password login shows the device-ban message prominently above the login brand",
 );
-assert(
-  readFileSync("src/lib/stealthwriter-controls.server.ts", "utf8").includes(
-    "suspendTopRatedAccountForDeviceLimit",
-  ) &&
-    readFileSync("src/lib/stealthwriter-controls.server.ts", "utf8").includes(
-      'ban_duration: "876000h"',
-    ),
-  "device overflow suspends the platform account and bans future auth sessions",
-);
+const overflowSource=readFileSync("src/lib/stealthwriter-controls.server.ts","utf8").split("export async function suspendStealthWriterAccessForDeviceLimit")[1]?.split("export async function reactivateTopRatedAccount")[0]??"";
+assert(overflowSource.includes('"stealthwriter_user_controls"')&&overflowSource.includes('"stealthwriter_proxy_sessions"')&&!overflowSource.includes('.from("profiles")')&&!overflowSource.includes("ban_duration"),
+ "device overflow suspends only StealthWriter and revokes only its sessions");
+
 assert(
   customerAdmin.includes("StealthWriter AWS controls") &&
     customerAdmin.includes("Humanizer daily limit") &&

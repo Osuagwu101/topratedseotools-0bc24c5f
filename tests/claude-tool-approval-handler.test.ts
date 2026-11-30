@@ -8,9 +8,10 @@ process.env.CLAUDE_BROWSER_RELAY_KEY="test-only-relay-key-12345678901234567890";
 process.env.CLAUDE_SHARED_BROWSER_TRANSPORT="true";
 const encrypted=encryptClaudeSession(normaliseClaudeSession(JSON.stringify({cookies:[{name:"sessionKey",value:"test-only-session-1234",domain:".claude.ai",path:"/"}]})),key);
 let access=true,calls=0,last:any;
+let devicesAllowed=true;
 let owns=true;
 let assigned="account_1",sessionAccount="account_1";
-mock.module("../src/integrations/supabase/client.server",()=>({supabaseAdmin:{from(table:string){
+mock.module("../src/integrations/supabase/client.server",()=>({supabaseAdmin:{async rpc(name:string){assert.equal(name,"register_oneclick_device");return {data:devicesAllowed,error:null};},from(table:string){
  const filters:Record<string,string>={};
  const q:any={select(){return q;},eq(k:string,v:string){filters[k]=v;return q;},update(){return q;},then(resolve:any){resolve({data:null,error:null});},
  async maybeSingle(){
@@ -39,6 +40,7 @@ try {
  assert.equal((await handle(req(approval,{path:path.replace(org,"cccccccc-cccc-4ccc-8ccc-cccccccccccc")}))).status,404);
  assert.equal((await handle(req(approval,{path:path.replace(conversation,"dddddddd-dddd-4ddd-8ddd-dddddddddddd")}))).status,404);
  assert.equal(calls,0);
+ devicesAllowed=false;assert.equal((await handle(req())).status,403);assert.equal(calls,0);devicesAllowed=true;
  for(const payload of [approval,{...approval,approval_option:"perChat",params:{query:"nutrition"}},{tool_use_id:"toolu_test123",approval_key:null,is_approved:false}]){
   const res=await handle(req(payload));assert.equal(res.status,204);
   assert.equal(last.input,"http://127.0.0.1:6101/request");
