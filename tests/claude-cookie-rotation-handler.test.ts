@@ -19,6 +19,7 @@ const encrypted = encryptClaudeSession(state, key);
 const writes: any[] = [];
 let writeError = false;
 const db = {
+  async rpc(name:string){assert.equal(name,"register_oneclick_device");return {data:true,error:null};},
   from(table: string) {
     const filters: Record<string, unknown> = {};
     let patch: any;
@@ -73,7 +74,7 @@ const { handleClaudeProxyRequest: handle } = await import("../src/lib/claude-pro
 const original = globalThis.fetch;
 const request = () =>
   new Request("https://claude.topratedseotools.com/api/account", {
-    headers: { Cookie: "trst_claude_proxy=" + "a".repeat(43) },
+    headers: { Cookie: "trst_claude_proxy=" + "a".repeat(43) + "; trst_claude_device=" + "f".repeat(32) },
   });
 let reply = () =>
   new Response('{"ok":true}', {

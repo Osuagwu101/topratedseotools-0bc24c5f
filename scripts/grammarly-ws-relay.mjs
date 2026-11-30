@@ -89,14 +89,16 @@ export async function proxySession(token) {
  const row=rows[0];
  if(!row||Date.parse(row.expires_at)<=Date.now()||!["account_1","account_2"].includes(row.provider_account_key))return null;
  const uid=encodeURIComponent(row.user_id),key=row.provider_account_key;
- const [controls,settings,accounts,source]=await Promise.all([
+ const [controls,settings,accounts,source,devices]=await Promise.all([
  rest(`grammarly_user_controls?select=provider_account_key&user_id=eq.${uid}&limit=1`),
  rest('tool_settings?select=enabled,one_click_auth_enabled&tool_slug=eq.grammarly&limit=1'),
  rest(`grammarly_provider_accounts?select=status,verified_at&account_key=eq.${key}&limit=1`),
  row.source_kind==='grant'
  ?rest(`tool_access_grants?select=status,expires_at&id=eq.${encodeURIComponent(row.source_id)}&user_id=eq.${uid}&tool_slug=eq.grammarly&limit=1`)
- :row.source_kind==='order'?rest(`tool_orders?select=status,payment_status,access_type,fulfilment_status,expires_at&id=eq.${encodeURIComponent(row.source_id)}&user_id=eq.${uid}&tool_slug=eq.grammarly&limit=1`):Promise.resolve([])
+ :row.source_kind==='order'?rest(`tool_orders?select=status,payment_status,access_type,fulfilment_status,expires_at&id=eq.${encodeURIComponent(row.source_id)}&user_id=eq.${uid}&tool_slug=eq.grammarly&limit=1`):Promise.resolve([]),
+ rest('oneclick_device_controls?select=status&tool_slug=eq.grammarly&user_id=eq.'+uid+'&limit=1')
  ]);
+ if(devices[0]?.status==="suspended")return null;
  if((controls[0]?.provider_account_key??"account_1")!==key||!settings[0]?.one_click_auth_enabled||settings[0]?.enabled===false||accounts[0]?.status!=="stored"||(key==="account_2"&&!accounts[0]?.verified_at))return null;
  const grant=source[0];if(!grant||(grant.expires_at&&Date.parse(grant.expires_at)<=Date.now()))return null;
  if(row.source_kind==='grant'&&grant.status!=='active')return null;

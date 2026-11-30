@@ -7,9 +7,9 @@ const origin=process.env.GRAMMARLY_PROXY_PUBLIC_ORIGIN;
 const sessions=[1,2].map(i=>({id:"session"+i,user_id:"writer"+i,source_kind:"grant",source_id:"grant"+i,status:"active",token_hash:"",expires_at:new Date(Date.now()+100000).toISOString(),provider_account_key:"account_"+i}));
 const controls=sessions.map(s=>({user_id:s.user_id,provider_account_key:s.provider_account_key}));
 const accounts=[1,2].map(n=>({account_key:"account_"+n,status:"stored",verified_at:new Date().toISOString(),encrypted_payload:encryptGrammarlySession(normaliseGrammarlySession(JSON.stringify({cookies:[{name:"grauth",value:"account-session-"+n,domain:".grammarly.com",path:"/"},{name:"csrf-token",value:"csrf-"+n,domain:".grammarly.com",path:"/"}]})))}));
-const owners:any[]=[];let dbError=false,anonymous=false;
+const owners:any[]=[];let dbError=false,anonymous=false;let devicesAllowed=true;
 const tables:any={grammarly_proxy_sessions:sessions,grammarly_user_controls:controls,grammarly_provider_accounts:accounts,grammarly_document_owners:owners,tool_settings:[{tool_slug:"grammarly",enabled:true,one_click_auth_enabled:true}],tool_authorized_sessions:[{tool_slug:"grammarly",status:"stored",encrypted_payload:accounts[0].encrypted_payload}],tool_access_grants:sessions.map(s=>({id:s.source_id,user_id:s.user_id,status:"active",expires_at:null}))};
-mock.module("../src/integrations/supabase/client.server",()=>({supabaseAdmin:{from(table:string){
+mock.module("../src/integrations/supabase/client.server",()=>({supabaseAdmin:{async rpc(name:string){assert.equal(name,"register_oneclick_device");return {data:devicesAllowed,error:null};},from(table:string){
  const filters:any={};let patch:any,insert:any;
  const result=()=>{
  if(dbError&&table==="grammarly_document_owners")return {data:null,error:{message:"unavailable"}};
@@ -35,6 +35,7 @@ globalThis.fetch=(async(input:any,init:any)=>{
 }) as typeof fetch;
 function req(i:number,path="/",body?:object){return new Request(origin+path,{method:body?"POST":"GET",headers:{Cookie:"trst_gr_proxy="+String(i+1).repeat(43)+"; trst_gr_storage_marker="+hashGrammarlyProxyToken("writer"+(i+1)+":account_"+(i+1)).slice(0,24),Origin:origin,Accept:path==="/"?"text/html":"application/json",Authorization:"Bearer foreign-token","Content-Type":"application/json","x-csrf-token":"wrong-csrf"},body:body?JSON.stringify(body):undefined});}
 try{
+ devicesAllowed=false;const beforeDeviceDenial=calls.length;assert.equal((await handle(req(0))).status,403);assert.equal(calls.length,beforeDeviceDenial);devicesAllowed=true;
  assert(await verifyGrammarlySession(accounts[0].encrypted_payload));anonymous=true;assert.equal(await verifyGrammarlySession(accounts[1].encrypted_payload),false);anonymous=false;
  const reset=await handle(req(0,"/__trst/reset"));const resetHtml=await reset.text();assert.equal(reset.status,200);assert(resetHtml.includes("indexedDB.deleteDatabase"));assert(resetHtml.includes("serviceWorker.getRegistrations"));
  const html=await Promise.all([handle(req(0)),handle(req(1))].map(async r=>{const response=await r;assert.equal(response.status,200);return response.text()}));

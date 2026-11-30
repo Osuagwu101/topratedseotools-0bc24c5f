@@ -49,6 +49,9 @@ jobs:
 
       - name: ChatGPT model policy test
         run: bun tests/chatgpt-model-policy.test.ts
+      - name: OneClick device limits
+        run: bun test tests/oneclick-device-limits.test.ts
+
       - name: Claude and ChatGPT OneClick full regression (every test, every build)
         run: bash scripts/test/oneclick-regression.sh
       - name: Meta purchase events

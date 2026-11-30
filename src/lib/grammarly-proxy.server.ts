@@ -1,3 +1,4 @@
+import {oneClickDevices} from "./oneclick-devices.server";
 import { CODA_HOST, codaAccess, codaDocumentId, codaOwnerKey, codaFormBody, filterCodaDocuments, filterCodaBootstrap, isCodaRootPath, codaSocketParams, codaReferencedDocuments } from "./grammarly-coda.server";
 import { mergeGrammarlyCookies } from "./grammarly-cookie-rotation.server";
 import { openCodaSid, sealCodaHandshake } from "../../scripts/grammarly-coda-protocol.mjs";
@@ -390,6 +391,7 @@ async function requireProxySession(request: Request) {
     await (supabaseAdmin as any).from("grammarly_proxy_sessions").update({ status: "revoked" }).eq("id", row.id);
     return null;
   }
+  if(!await oneClickDevices.check(request,"grammarly",String(row.user_id),String(row.id)))return null;
   await (supabaseAdmin as any)
     .from("grammarly_proxy_sessions")
     .update({ last_seen_at: new Date().toISOString() })
@@ -397,7 +399,7 @@ async function requireProxySession(request: Request) {
   return row;
 }
 
-async function exchangeTicket(ticket: string) {
+async function exchangeTicket(request: Request, ticket: string) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(ticket)) return plain(403, "This Grammarly link is invalid. Launch again from your account.");
   const hash = hashGrammarlyProxyToken(ticket);
   const { data: row } = await (supabaseAdmin as any)
@@ -413,6 +415,7 @@ async function exchangeTicket(ticket: string) {
   if(!grammarlyAccountMatches(account,row.provider_account_key))return plain(403,"Account changed. Launch Grammarly again from your dashboard.");
   if(!await sourceStillActive(String(row.user_id),{kind:row.source_kind,id:String(row.source_id)}))return plain(403,"Your Grammarly access has expired.");
   await loadEncryptedSession(account);
+  if(!await oneClickDevices.check(request,"grammarly",String(row.user_id),String(row.id)))return plain(403,"Device limit reached. Contact Admin.");
   const sessionToken = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + SESSION_HOURS * 3600_000).toISOString();
   const { data:activated,error } = await (supabaseAdmin as any)
@@ -533,12 +536,16 @@ function cacheAsset(key: string, body: string | ArrayBuffer, type: string) {
 // ----------------------------------------------------------------- handler
 
 export async function handleGrammarlyProxyRequest(request: Request): Promise<Response> {
+  return oneClickDevices.wrap(request,"grammarly",()=>handleGrammarlyProxyWithDevices(request));
+}
+
+async function handleGrammarlyProxyWithDevices(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const publicOrigin = url.origin;
 
   if (url.pathname === "/__trst/enter") {
     const ticket = url.searchParams.get("ticket");
-    try{return ticket ? await exchangeTicket(ticket) : plain(401, "Open Grammarly from your Top Rated SEO Tools account.");}catch{return plain(503,"Grammarly account requires an Admin refresh.");}
+    try{return ticket ? await exchangeTicket(request, ticket) : plain(401, "Open Grammarly from your Top Rated SEO Tools account.");}catch{return plain(503,"Grammarly account requires an Admin refresh.");}
   }
   if (url.pathname.startsWith("/__ws/")) {
     return plain(426, "WebSocket upgrade required.");

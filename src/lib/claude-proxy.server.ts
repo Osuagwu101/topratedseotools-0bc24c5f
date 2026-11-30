@@ -1,3 +1,4 @@
+import {oneClickDevices} from "./oneclick-devices.server";
 import { getStealthWriterUserLabel } from "./stealthwriter-controls.server";
 import { validateClaudeToolApproval } from "./claude-tool-approval-policy";
 import {assignedClaudeAccount,requireClaudeAccount} from "./claude-accounts.server";
@@ -257,6 +258,7 @@ async function requireProxySession(request: Request) {
       .eq("id", row.id);
     return null;
   }
+  if(!await oneClickDevices.check(request,"claude",String(row.user_id),String(row.id)))return null;
   await (supabaseAdmin as any)
     .from("claude_proxy_sessions")
     .update({ last_seen_at: new Date().toISOString() })
@@ -264,7 +266,7 @@ async function requireProxySession(request: Request) {
   return row;
 }
 
-async function exchangeTicket(ticket: string) {
+async function exchangeTicket(request: Request, ticket: string) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(ticket))
     return plain(403, "This Claude link is invalid. Launch again from your account.");
   const hash = hashClaudeProxyToken(ticket);
@@ -292,6 +294,7 @@ async function exchangeTicket(ticket: string) {
   ) {
     return plain(403, "Your Claude access has expired. Return to your dashboard.");
   }
+  if(!await oneClickDevices.check(request,"claude",String(row.user_id),String(row.id)))return plain(403,"Device limit reached. Contact Admin.");
   const sessionToken = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + SESSION_HOURS * 3600_000).toISOString();
   const { data: activated, error } = await (supabaseAdmin as any)
@@ -551,11 +554,15 @@ function applyFileHeaders(out: Headers, upstream: Response, type: string, exactB
 }
 
 export async function handleClaudeProxyRequest(request: Request): Promise<Response> {
+  return oneClickDevices.wrap(request,"claude",()=>handleClaudeProxyWithDevices(request));
+}
+
+async function handleClaudeProxyWithDevices(request: Request): Promise<Response> {
   const url = new URL(request.url);
   try {
     if (url.pathname === "/__trst/enter") {
       if (request.method !== "GET") return plain(405, "Method not allowed");
-      return exchangeTicket(url.searchParams.get("ticket") ?? "");
+      return exchangeTicket(request, url.searchParams.get("ticket") ?? "");
     }
     const session = await requireProxySession(request);
     if (!session) return plain(401, "Open Claude from your Top Rated SEO Tools account.");

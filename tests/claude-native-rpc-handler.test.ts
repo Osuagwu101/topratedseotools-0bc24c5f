@@ -9,7 +9,7 @@ process.env.CLAUDE_SHARED_BROWSER_TRANSPORT="true";
 const encrypted=encryptClaudeSession(normaliseClaudeSession(JSON.stringify({cookies:[{name:"sessionKey",value:"test-only-session-1234",domain:".claude.ai",path:"/"}]})),key);
 let access=true,calls=0,last:any;
 let assigned="account_1",sessionAccount="account_1";
-mock.module("../src/integrations/supabase/client.server",()=>({supabaseAdmin:{from(table:string){
+mock.module("../src/integrations/supabase/client.server",()=>({supabaseAdmin:{async rpc(name:string){assert.equal(name,"register_oneclick_device");return {data:true,error:null};},from(table:string){
  const q:any={select(){return q;},eq(){return q;},update(){return q;},then(resolve:any){resolve({data:null,error:null});},
  async maybeSingle(){
   if(table==="claude_proxy_sessions")return {data:{id:"s",provider_account_key:sessionAccount,user_id:"writer",source_kind:"grant",source_id:"g",expires_at:new Date(Date.now()+100000).toISOString()}};
@@ -29,7 +29,7 @@ const bytes=new Uint8Array([0,0,0,0,proto.length,...proto]);
 const original=globalThis.fetch;
 globalThis.fetch=(async(input:any,init:any)=>{calls++;last={input,init};return new Response(new ReadableStream({start(c){c.enqueue(bytes.slice(0,4));c.enqueue(bytes.slice(4));c.close();}}),{headers:{"Content-Type":"application/connect+proto","connect-content-encoding":"identity","Set-Cookie":"must-not-leak=secret"}});}) as typeof fetch;
 const path="/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/StreamTimeline";
-function req(p=path,cookie=true,requestOrigin=origin){return new Request(origin+p,{method:"POST",headers:{"Content-Type":"application/connect+proto","x-organization-uuid":org,Origin:requestOrigin,...(cookie?{Cookie:"trst_claude_proxy="+"a".repeat(43)}:{})},body:bytes});}
+function req(p=path,cookie=true,requestOrigin=origin){return new Request(origin+p,{method:"POST",headers:{"Content-Type":"application/connect+proto","x-organization-uuid":org,Origin:requestOrigin,...(cookie?{Cookie:"trst_claude_proxy="+"a".repeat(43)+"; trst_claude_device="+"f".repeat(32)}:{})},body:bytes});}
 try{
  assert.equal((await handle(req(path,false))).status,401);
  assert.equal((await handle(req(path,true,"https://attacker.test"))).status,403);
@@ -43,10 +43,10 @@ try{
  assert.equal(JSON.parse(last.init.body).bodyBase64,Buffer.from(bytes).toString("base64"));
  access=false;assert.equal((await handle(req())).status,401);assert.equal(calls,1);access=true;
  process.env.CLAUDE_SHARED_BROWSER_TRANSPORT="false";const isolated=await handle(req());assert.equal(isolated.status,200);await isolated.body?.cancel();
- const invalid=new Request(origin+path,{method:"POST",headers:{"Content-Type":"application/connect+proto",Origin:origin,Cookie:"trst_claude_proxy="+"a".repeat(43)},body:new Uint8Array([0,0,0,0,3,255,0,128])});assert.equal((await handle(invalid)).status,403);
+ const invalid=new Request(origin+path,{method:"POST",headers:{"Content-Type":"application/connect+proto",Origin:origin,Cookie:"trst_claude_proxy="+"a".repeat(43)+"; trst_claude_device="+"f".repeat(32)},body:new Uint8Array([0,0,0,0,3,255,0,128])});assert.equal((await handle(invalid)).status,403);
  const field=(n:number,text:string)=>{const b=new TextEncoder().encode(text);return [n*8+2,b.length,...b];};
  const header=field(2,conversation),action=[...field(1,"cccccccc-cccc-4ccc-8ccc-cccccccccccc"),...field(2,"dddddddd-dddd-4ddd-8ddd-dddddddddddd"),...field(3,"hello")];
- const write=new Request(origin+"/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction",{method:"POST",headers:{"Content-Type":"application/proto",Origin:origin,"x-organization-uuid":org,Cookie:"trst_claude_proxy="+"a".repeat(43)},body:new Uint8Array([10,header.length,...header,18,action.length,...action])});
+ const write=new Request(origin+"/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction",{method:"POST",headers:{"Content-Type":"application/proto",Origin:origin,"x-organization-uuid":org,Cookie:"trst_claude_proxy="+"a".repeat(43)+"; trst_claude_device="+"f".repeat(32)},body:new Uint8Array([10,header.length,...header,18,action.length,...action])});
  const beforeWrite=calls;assert.equal((await handle(write)).status,403);assert.equal(calls,beforeWrite);
  const beforeSwitch=calls;
  assigned="account_2";
