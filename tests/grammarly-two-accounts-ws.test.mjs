@@ -9,7 +9,7 @@ function encrypt(value){const iv=Buffer.alloc(12,1),c=createCipheriv('aes-256-gc
 const sessions=[1,2].map(n=>({id:'session'+n,user_id:'writer'+n,status:'active',source_kind:'grant',source_id:'grant'+n,provider_account_key:'account_'+n,expires_at:new Date(Date.now()+120000).toISOString(),token_hash:createHash('sha256').update(String(n).repeat(43)).digest('hex')}));
 const controls=sessions.map(s=>({user_id:s.user_id,provider_account_key:s.provider_account_key}));
 const accounts=[1,2].map(n=>({account_key:'account_'+n,status:'stored',verified_at:new Date().toISOString(),encrypted_payload:encrypt({cookies:[{name:'grauth',value:'provider-cookie-'+n,domain:'.grammarly.com',path:'/'}]})}));
-const tables={grammarly_proxy_sessions:sessions,grammarly_user_controls:controls,grammarly_provider_accounts:accounts,tool_settings:[{tool_slug:'grammarly',enabled:true,one_click_auth_enabled:true}],tool_access_grants:sessions.map(s=>({id:s.source_id,user_id:s.user_id,tool_slug:'grammarly',status:'active',expires_at:null})),grammarly_document_owners:[{document_id:'1001',user_id:'writer1',provider_account_key:'account_1'},{document_id:'2002',user_id:'writer2',provider_account_key:'account_2'}]};
+const tables={oneclick_device_controls:[],grammarly_proxy_sessions:sessions,grammarly_user_controls:controls,grammarly_provider_accounts:accounts,tool_settings:[{tool_slug:'grammarly',enabled:true,one_click_auth_enabled:true}],tool_access_grants:sessions.map(s=>({id:s.source_id,user_id:s.user_id,tool_slug:'grammarly',status:'active',expires_at:null})),grammarly_document_owners:[{document_id:'1001',user_id:'writer1',provider_account_key:'account_1'},{document_id:'2002',user_id:'writer2',provider_account_key:'account_2'}]};
 const realFetch=globalThis.fetch;
 globalThis.fetch=async input=>{const u=new URL(String(input));assert.equal(u.origin,'https://database.test');const table=u.pathname.split('/').at(-1);const rows=(tables[table]??[]).filter(r=>[...u.searchParams].every(([k,v])=>!v.startsWith('eq.')||String(r[k])===v.slice(3)));return Response.json(rows);};
 const providers=[];
@@ -48,5 +48,9 @@ try{
  const count=providers.length;
  const badSid=socket(1,codaPath+'&sid=unsealed');
  const badSidStatus=await new Promise(resolve=>{badSid.once('unexpected-response',(_req,res)=>{res.resume();badSid.terminate();resolve(res.statusCode)});badSid.on('error',()=>{});});assert.equal(badSidStatus,403);assert.equal(providers.length,count);
+ const deviceSocket=socket(1);await once(deviceSocket,'open');
+ const deviceClosed=once(deviceSocket,'close');
+ tables.oneclick_device_controls.push({tool_slug:'grammarly',user_id:'writer1',status:'suspended'});
+ assert.equal((await deviceClosed)[0],4401,'device suspension closes existing checking connection');
  console.log('Grammarly WebSockets: real downstream sockets, independent upstream cookies, owned frames, foreign-document rejection, idle reassignment closure and revoked-account handshake checks passed.');
 }finally{clients.forEach(c=>{try{c.terminate()}catch{}});await new Promise(resolve=>server.close(resolve));globalThis.fetch=realFetch;}
