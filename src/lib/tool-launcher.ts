@@ -95,6 +95,11 @@ export async function launchTool(
   setting?: Pick<ToolSetting, "one_click_auth_enabled" | "official_login_url" | "launch_mode">,
   options?: { grantAccess?: boolean },
 ): Promise<LaunchResult> {
+  if (tool.slug === "writehuman") {
+    const errorMsg="WriteHuman provider connection is not configured. Private drafts are available from your dashboard.";
+    toast.error(errorMsg);
+    return {status:"error",error:errorMsg};
+  }
   // Claude access is decided by the server. A missing or stale client setting
   // must never send a writer to the public Claude login.
   const useOneClick = tool.slug === "claude" || !!setting?.one_click_auth_enabled;

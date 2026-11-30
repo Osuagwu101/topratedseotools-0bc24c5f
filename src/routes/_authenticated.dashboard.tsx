@@ -1,3 +1,4 @@
+import {PrivateWritingWorkspace} from "@/components/writing/PrivateWritingWorkspace";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard, Sparkles, Star, Clock, User, CheckCircle2, ExternalLink, MessageSquare, KeyRound } from "lucide-react";
@@ -15,14 +16,20 @@ import {
 } from "@/lib/stealthwriter-controls.functions";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
+  validateSearch: (search: Record<string, unknown>): { workspace?: "drafts" } => search.workspace === "drafts" ? { workspace: "drafts" } : {},
   head: () => ({
     meta: [
       { title: "Dashboard — Top Rated SEO Tools" },
       { name: "robots", content: "noindex" },
     ],
   }),
-  component: Dashboard,
+  component: DashboardScreen,
 });
+
+function DashboardScreen() {
+  const search=Route.useSearch(),{user}=Route.useRouteContext();
+  return search.workspace==="drafts"?<PrivateWritingWorkspace key={user.id} userId={user.id}/>:<Dashboard/>;
+}
 
 function Dashboard() {
   const { user } = Route.useRouteContext();
@@ -226,6 +233,7 @@ function Dashboard() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
             <h1 className="truncate text-3xl font-bold tracking-tight">{greeting}</h1>
+            <Link to="/dashboard" search={{workspace:"drafts"}} className="mt-2 inline-flex text-sm text-primary hover:underline">Open private draft workspace</Link>
 
             <p className="mt-1 text-sm text-muted-foreground">Here's a snapshot of your workspace.</p>
           </div>

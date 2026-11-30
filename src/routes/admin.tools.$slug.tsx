@@ -1,3 +1,4 @@
+import {ToolWorkspaceSetupCard} from "@/components/admin/ToolWorkspaceSetupCard";
 import {GrammarlyAccountsCard} from "@/components/admin/GrammarlyAccountsCard";
 import {ChatGptAccountsCard} from "@/components/admin/ChatGptAccountsCard";
 import {ClaudeAccountsCard} from "@/components/admin/ClaudeAccountsCard";
@@ -215,6 +216,10 @@ function AdminToolPage() {
     { id: "credentials", label: "Credentials (legacy)", icon: KeyRound },
     { id: "orders", label: "Orders & Subscribers", icon: Users },
   ];
+  if (tool.slug === "writehuman") {
+    for (let i=tabs.length-1;i>=0;i--) if(tabs[i].id==="accounts"||tabs[i].id==="credentials") tabs.splice(i,1);
+    tabs.splice(tabs.findIndex(item=>item.id==="orders"),0,{id:"session",label:"Workspace setup",icon:KeyRound});
+  }
   if (tool.slug === "phrasly" || tool.slug === "chatgpt" || tool.slug === "grammarly" || tool.slug === "claude" || tool.slug === "quillbot") {
     for (let i = tabs.length - 1; i >= 0; i--) {
       if (tabs[i].id === "accounts" || tabs[i].id === "credentials") tabs.splice(i, 1);
@@ -307,6 +312,7 @@ function AdminToolPage() {
             <PhraslySessionTab />
           )}
           {tab === "session" && tool.slug === "claude" && <ClaudeAccountsCard />}
+          {tab === "session" && tool.slug === "writehuman" && <ToolWorkspaceSetupCard />}
           {tab === "session" && tool.slug === "grammarly" && (
             <GrammarlyAccountsCard />
           )}
