@@ -32,6 +32,9 @@ jobs:
       - name: QuillBot refresh-token sessions
         run: bun tests/quillbot-refresh-session.test.ts
 
+      - name: Private draft workspace isolation and permissions
+        run: bun test tests/writing-workspace.test.ts
+
       - name: Complete Postpaid ledger and balance consistency
         run: bun test tests/turnitin-postpaid-ledger.test.ts
 
