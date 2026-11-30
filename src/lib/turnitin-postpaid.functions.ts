@@ -1,3 +1,4 @@
+import { allPostpaidRows } from "./turnitin-postpaid-ledger";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -110,10 +111,10 @@ export const adminGetTurnitinPostpaidControls = createServerFn({ method: "POST" 
           )
           .eq("user_id", data.userId)
           .maybeSingle(),
-        admin
+        allPostpaidRows(() => admin
           .from("turnitin_postpaid_charges")
-          .select("id, status, amount_ngn, paid_amount_ngn")
-          .eq("user_id", data.userId),
+          .select("id, status, amount_ngn, paid_amount_ngn", { count: "exact" })
+          .eq("user_id", data.userId)),
         admin
           .from("turnitin_postpaid_rate_history")
           .select(

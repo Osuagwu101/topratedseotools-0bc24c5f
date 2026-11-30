@@ -1,3 +1,4 @@
+import { allPostpaidRows } from "./turnitin-postpaid-ledger";
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
@@ -9,7 +10,6 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
  * recorded settlements/allocations.
  */
 
-const LIMIT = 5000;
 
 async function admin(context: any) {
   const { assertAdminRole } = await import("@/lib/turnitin-admin-gate");
@@ -34,15 +34,15 @@ async function audit(db: any, actorId: string, rec: { action: string; success: b
 
 async function loadBooks(db: any) {
   const [charges, settlements, allocations, invoices, lines, settings, cycleInvoices, cycleLines, notifications] = await Promise.all([
-    db.from("turnitin_postpaid_charges").select("id,user_id,job_id,rate_ngn,amount_ngn,paid_amount_ngn,status,charged_at,voided_at,void_reason").limit(LIMIT),
-    db.from("turnitin_postpaid_settlements").select("id,user_id,amount_ngn,allocated_amount_ngn,status,method,payment_gateway,payment_reference,gateway_reference,gateway_transaction_id,confirmed_at,failed_at,created_at").limit(LIMIT),
-    db.from("turnitin_postpaid_allocations").select("id,settlement_id,charge_id,amount_ngn,allocated_at").limit(LIMIT),
-    db.from("turnitin_postpaid_invoices").select("id,invoice_ref,user_id,period_start,period_end,amount_due_ngn,status,issued_at,due_at,created_by,created_at").order("created_at", { ascending: false }).limit(LIMIT),
-    db.from("turnitin_postpaid_invoice_lines").select("id,invoice_id,charge_id,rate_ngn_at_use,amount_ngn,job_id,used_at").limit(LIMIT),
-    db.from("turnitin_postpaid_billing_settings").select("user_id,billing_period,due_days,trigger_mode,file_threshold,restriction_enabled,restriction_override,restriction_started_at,policy_effective_at,reminder_enabled,reminder_interval_days,cycle_reset_at,cycle_reset_by,cycle_reset_kind,cycle_reset_note,updated_at").limit(LIMIT),
-    db.from("turnitin_postpaid_cycle_invoices").select("id,invoice_ref,user_id,trigger_mode,trigger_reason,cycle_started_at,file_count,amount_due_ngn,issued_at,due_at").order("issued_at", { ascending: false }).limit(LIMIT),
-    db.from("turnitin_postpaid_cycle_invoice_lines").select("id,invoice_id,charge_id,job_id,rate_ngn_at_use,amount_ngn,used_at").limit(LIMIT),
-    db.from("turnitin_postpaid_notifications").select("invoice_id,kind,status,sent_at,attempts,last_error").limit(LIMIT),
+    allPostpaidRows(() => db.from("turnitin_postpaid_charges").select("id,user_id,job_id,rate_ngn,amount_ngn,paid_amount_ngn,status,charged_at,voided_at,void_reason", { count: "exact" })),
+    allPostpaidRows(() => db.from("turnitin_postpaid_settlements").select("id,user_id,amount_ngn,allocated_amount_ngn,status,method,payment_gateway,payment_reference,gateway_reference,gateway_transaction_id,confirmed_at,failed_at,created_at", { count: "exact" })),
+    allPostpaidRows(() => db.from("turnitin_postpaid_allocations").select("id,settlement_id,charge_id,amount_ngn,allocated_at", { count: "exact" })),
+    allPostpaidRows(() => db.from("turnitin_postpaid_invoices").select("id,invoice_ref,user_id,period_start,period_end,amount_due_ngn,status,issued_at,due_at,created_by,created_at", { count: "exact" }).order("created_at", { ascending: false })),
+    allPostpaidRows(() => db.from("turnitin_postpaid_invoice_lines").select("id,invoice_id,charge_id,rate_ngn_at_use,amount_ngn,job_id,used_at", { count: "exact" })),
+    allPostpaidRows(() => db.from("turnitin_postpaid_billing_settings").select("user_id,billing_period,due_days,trigger_mode,file_threshold,restriction_enabled,restriction_override,restriction_started_at,policy_effective_at,reminder_enabled,reminder_interval_days,cycle_reset_at,cycle_reset_by,cycle_reset_kind,cycle_reset_note,updated_at", { count: "exact" }), "user_id"),
+    allPostpaidRows(() => db.from("turnitin_postpaid_cycle_invoices").select("id,invoice_ref,user_id,trigger_mode,trigger_reason,cycle_started_at,file_count,amount_due_ngn,issued_at,due_at", { count: "exact" }).order("issued_at", { ascending: false })),
+    allPostpaidRows(() => db.from("turnitin_postpaid_cycle_invoice_lines").select("id,invoice_id,charge_id,job_id,rate_ngn_at_use,amount_ngn,used_at", { count: "exact" })),
+    allPostpaidRows(() => db.from("turnitin_postpaid_notifications").select("invoice_id,kind,status,sent_at,attempts,last_error", { count: "exact" })),
   ]);
   const b = {
     charges: must(charges, "charges") as any[], settlements: must(settlements, "payments") as any[],
@@ -52,7 +52,7 @@ async function loadBooks(db: any) {
     cycleLines: must(cycleLines, "cycle invoice lines") as any[],
     notifications: must(notifications,"postpaid notifications") as any[],
   };
-  const limited = Object.values(b).some((rows) => rows.length >= LIMIT);
+  const limited = false; // Every ledger page has been verified against its exact count.
   const jobIdList = [...new Set(b.charges.map((c) => c.job_id).filter(Boolean))] as string[];
   const jobIds = new Set<string>();
   for (let i = 0; i < jobIdList.length; i += 200) {
@@ -156,13 +156,13 @@ export const adminGetPostpaidStatement = createServerFn({ method: "POST" })
       throw new Error("Choose a valid statement period.");
     const [summary, charges, settlements, allocations] = await Promise.all([
       db.rpc("turnitin_postpaid_statement", { _user_id: data.userId, _from: data.from, _to: data.to }),
-      db.from("turnitin_postpaid_charges").select("id,job_id,upstream_submission_id,rate_ngn,amount_ngn,paid_amount_ngn,status,charged_at,voided_at,void_reason")
+      allPostpaidRows(() => db.from("turnitin_postpaid_charges").select("id,job_id,upstream_submission_id,rate_ngn,amount_ngn,paid_amount_ngn,status,charged_at,voided_at,void_reason", { count: "exact" })
         .eq("user_id", data.userId).or(`and(charged_at.gte.${data.from},charged_at.lt.${data.to}),and(voided_at.gte.${data.from},voided_at.lt.${data.to})`)
-        .order("charged_at", { ascending: true }).limit(LIMIT),
-      db.from("turnitin_postpaid_settlements").select("id,amount_ngn,allocated_amount_ngn,status,method,payment_gateway,payment_reference,gateway_reference,confirmed_at,created_at")
+        .order("charged_at", { ascending: true })),
+      allPostpaidRows(() => db.from("turnitin_postpaid_settlements").select("id,amount_ngn,allocated_amount_ngn,status,method,payment_gateway,payment_reference,gateway_reference,confirmed_at,created_at", { count: "exact" })
         .eq("user_id", data.userId).eq("status", "confirmed").gte("confirmed_at", data.from).lt("confirmed_at", data.to)
-        .order("confirmed_at", { ascending: true }).limit(LIMIT),
-      db.from("turnitin_postpaid_allocations").select("settlement_id,charge_id,amount_ngn").limit(LIMIT),
+        .order("confirmed_at", { ascending: true })),
+      allPostpaidRows(() => db.from("turnitin_postpaid_allocations").select("settlement_id,charge_id,amount_ngn", { count: "exact" })),
     ]);
     const s = (must(summary, "statement") as any[])?.[0] ?? {};
     const people = await emailsFor(db, [data.userId]);
