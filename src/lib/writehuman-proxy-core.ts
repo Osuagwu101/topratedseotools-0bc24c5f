@@ -128,3 +128,14 @@ export function redactWriteHumanJson(value: unknown, depth = 0): unknown {
 export function shouldRedactJson(pathname: string) {
   return /^\/api\/(?:me|auth\/session|auth\/heartbeat)(?:\/|$)/i.test(pathname);
 }
+
+/**
+ * Stops the page from navigating the writer to the public writehuman.ai site.
+ * A different path is re-opened on the proxy host; the same path is ignored.
+ */
+export const WRITEHUMAN_NAV_GUARD = `<script>(function(){function bad(u){try{var x=new URL(u,location.href);return /^(?:www\\.)?writehuman\\.ai$/i.test(x.hostname)?x:null}catch(e){return null}}if(window.navigation&&navigation.addEventListener){navigation.addEventListener("navigate",function(e){var x=bad(e.destination&&e.destination.url);if(!x||!e.cancelable)return;e.preventDefault();if(x.pathname+x.search!==location.pathname+location.search){location.replace(location.origin+x.pathname+x.search+x.hash)}})}})();</script>`;
+
+export function injectWriteHumanGuard(html: string) {
+  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + WRITEHUMAN_NAV_GUARD);
+  return WRITEHUMAN_NAV_GUARD + html;
+}
