@@ -15,6 +15,7 @@ ok(cookieHeaderFromJar(m.jar) === "b=3", "deletion removes");
 ok(!mergeSetCookies(m.jar, ["b=3"]).changed, "same value is no change");
 ok(jarFromVault(vaultFromJar(m.jar))[0].value === "3", "vault roundtrip");
 ok(rewriteWriteHumanBody('<a href="https://writehuman.ai/x">', "https://w.example.com") === '<a href="https://w.example.com/x">', "rewrites links");
+ok(rewriteWriteHumanBody('if(location.hostname!=="writehuman.ai")x()', "https://w.example.com") === 'if(location.hostname!=="w.example.com")x()', "rewrites quoted host check");
 const r = redactWriteHumanJson({ data: { user: { email: "me@a.com" }, access_token: "T", s: { refresh_token: "R" } } }) as any;
 ok(!JSON.stringify(r).includes("me@a.com") && !("access_token" in r.data) && !("refresh_token" in r.data.s), "redacts tokens and email");
 if (failed) process.exit(1);
