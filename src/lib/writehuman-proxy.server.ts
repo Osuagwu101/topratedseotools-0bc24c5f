@@ -89,7 +89,7 @@ function persistRenewal(setCookies: string[]) {
   const run = async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
       const { snapshot, jar } = await loadVault();
-      const merged = mergeSetCookies(jar, setCookies);
+      const merged = mergeSetCookies(jar, setCookies, Date.now(), true);
       if (!merged.changed) return;
       const encrypted = encryptWriteHumanSession(vaultFromJar(merged.jar));
       const now = new Date().toISOString();

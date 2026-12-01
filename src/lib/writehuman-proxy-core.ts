@@ -65,7 +65,7 @@ export function cookieHeaderFromJar(jar: JarCookie[]) {
 }
 
 /** Applies upstream Set-Cookie headers to the jar. Returns the new jar and whether it changed. */
-export function mergeSetCookies(jar: JarCookie[], setCookies: string[], now = Date.now()) {
+export function mergeSetCookies(jar: JarCookie[], setCookies: string[], now = Date.now(), keepOnDelete = false) {
   const map = new Map(jar.map((c) => [c.name, c.value] as const));
   let changed = false;
   for (const line of setCookies) {
@@ -86,7 +86,8 @@ export function mergeSetCookies(jar: JarCookie[], setCookies: string[], now = Da
       }
     }
     if (remove) {
-      if (map.delete(name)) changed = true;
+      // A failed renewal makes WriteHuman clear the login cookies; never save that over a working login.
+      if (!keepOnDelete && map.delete(name)) changed = true;
     } else if (map.get(name) !== value) {
       map.set(name, value);
       changed = true;

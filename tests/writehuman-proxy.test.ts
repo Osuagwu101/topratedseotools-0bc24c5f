@@ -19,5 +19,6 @@ ok(rewriteWriteHumanBody('if(location.hostname!=="writehuman.ai")x()', "https://
 const r = redactWriteHumanJson({ data: { user: { email: "me@a.com" }, access_token: "T", s: { refresh_token: "R" } } }) as any;
 ok(!JSON.stringify(r).includes("me@a.com") && !("access_token" in r.data) && !("refresh_token" in r.data.s), "redacts tokens and email");
 ok(injectWriteHumanGuard("<html><head><title>x</title></head>").startsWith("<html><head><script>"), "guard injected first in head");
+ok(cookieHeaderFromJar(mergeSetCookies(jarFromVault(JSON.stringify({a:"1"})), ["a=; Max-Age=0"], Date.now(), true).jar) === "a=1", "keepOnDelete keeps the login");
 if (failed) process.exit(1);
 console.log("writehuman-proxy tests passed");
