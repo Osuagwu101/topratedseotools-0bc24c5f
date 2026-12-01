@@ -26,6 +26,11 @@ import {
 
 import { handleClaudeProxyRequest, isDedicatedClaudeProxyRequest } from "./lib/claude-proxy.server";
 
+import {
+  handleWriteHumanProxyRequest,
+  isDedicatedWriteHumanProxyRequest,
+} from "./lib/writehuman-proxy.server";
+
 import { handleClaudeNativeRedeem } from "./lib/claude-native.server";
 
 type ServerEntry = {
@@ -79,6 +84,7 @@ export default {
       if (isDedicatedGrammarlyProxyRequest(request)) {
         return await handleGrammarlyProxyRequest(request);
       }
+      if (isDedicatedWriteHumanProxyRequest(request)) return await handleWriteHumanProxyRequest(request);
       const dedicatedStealthWriterHost = isDedicatedStealthWriterProxyRequest(request);
       const dedicatedPhraslyHost = isDedicatedPhraslyProxyRequest(request);
       const dedicatedChatGPTHost = isDedicatedChatGPTProxyRequest(request);
