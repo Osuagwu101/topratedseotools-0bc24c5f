@@ -1,6 +1,6 @@
 /** Run: bun tests/writehuman-session.test.ts */
 import assert from "node:assert/strict";
-import { buildWriteHumanCookieHeader, parseWriteHumanCookies, verifyWriteHumanSession } from "../src/lib/writehuman-session.server";
+import { buildWriteHumanCookieHeader, parseWriteHumanCookies, verifyWriteHumanSession, writeHumanPassExpiry } from "../src/lib/writehuman-session.server";
 
 // Cookie export formats
 assert.equal(buildWriteHumanCookieHeader(JSON.stringify([{ name: "a", value: "1", domain: ".writehuman.ai" }, { name: "b", value: "2", domain: "evil.com" }])), "a=1");
@@ -35,8 +35,18 @@ const counted = parseWriteHumanCookies(JSON.stringify([{ name: "a", value: "1" }
 assert.equal(counted.used, 1);
 assert.equal(counted.skipped, 1);
 const rejected = await verifyWriteHumanSession(session, reply(401, { data: null, error: "Unauthorized" }));
-assert.equal(rejected.ok === false && /401; 1 cookie sent/.test(rejected.message), true);
+assert.equal(rejected.ok === false && /1 cookie sent; answered 401 then 401/.test(rejected.message), true);
 // A non-JSON 403 is a block, not an expired login
 const blocked = await verifyWriteHumanSession(session, (async () => new Response("<html>challenge</html>", { status: 403, headers: { "content-type": "text/html" } })) as unknown as typeof fetch);
 assert.equal(blocked.ok === false && blocked.reason, "blocked");
+// Second, browser-like attempt can succeed where the first fails
+let n = 0;
+const second = await verifyWriteHumanSession(session, (async () => (++n === 1 ? new Response("{}", { status: 401 }) : new Response(JSON.stringify({ data: { user: { id: "u" } } }), { status: 200 }))) as unknown as typeof fetch);
+assert.deepEqual(second, { ok: true });
+// Expiry is reported from the Supabase cookie without exposing it
+const mk = (exp: number) => "base64-" + Buffer.from(JSON.stringify({ expires_at: exp, access_token: "t" })).toString("base64url");
+const nowS = Math.floor(Date.now() / 1000);
+assert.equal(writeHumanPassExpiry(JSON.stringify([{ name: "sb-x-auth-token.0", value: mk(nowS + 600) }]))?.expired, false);
+assert.equal(writeHumanPassExpiry(JSON.stringify([{ name: "sb-x-auth-token.0", value: mk(nowS - 600) }]))?.expired, true);
+assert.equal(writeHumanPassExpiry(JSON.stringify([{ name: "a", value: "b" }])), null);
 console.log("writehuman-session: ok");

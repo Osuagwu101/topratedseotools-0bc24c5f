@@ -89,6 +89,28 @@ export function buildWriteHumanCookieHeader(value: string): string {
   return parseWriteHumanCookies(value).header;
 }
 
+/** When the access pass inside the saved Supabase cookies expires (never returns any secret). */
+export function writeHumanPassExpiry(value: string, now = Date.now()): { expiresAt: Date; expired: boolean } | null {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    const root = parsed as { cookies?: unknown } | null;
+    const source = Array.isArray(parsed) ? parsed : Array.isArray(root?.cookies) ? (root!.cookies as unknown[]) : null;
+    const pairs: Array<[string, string]> = source
+      ? source.map((c) => c as { name?: unknown; value?: unknown }).filter((c) => typeof c?.name === "string" && typeof c?.value === "string").map((c) => [c.name as string, c.value as string])
+      : Object.entries(parsed as Record<string, unknown>).filter(([, v]) => typeof v === "string") as Array<[string, string]>;
+    const chunks = pairs.filter(([n]) => /^sb-.*-auth-token(\.\d+)?$/.test(n)).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+    if (!chunks.length) return null;
+    let v = decodeURIComponent(chunks.map(([, val]) => val).join(""));
+    if (v.startsWith("base64-")) v = Buffer.from(v.slice(7).replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+    const exp = JSON.parse(v)?.expires_at;
+    if (typeof exp !== "number") return null;
+    const expiresAt = new Date(exp * 1000);
+    return { expiresAt, expired: expiresAt.getTime() <= now };
+  } catch {
+    return null;
+  }
+}
+
 export type WriteHumanVerification =
   | { ok: true }
   | { ok: false; reason: "expired" | "blocked" | "unreachable" | "invalid"; message: string };
@@ -107,36 +129,58 @@ export async function verifyWriteHumanSession(
   } catch (error) {
     return { ok: false, reason: "invalid", message: error instanceof Error ? error.message : "Invalid session." };
   }
-  let response: Response;
-  try {
-    response = await fetchImpl(`${WRITEHUMAN_ORIGIN}/api/me`, {
-      headers: {
-        Cookie: cookie,
-        Accept: "application/json",
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36",
-      },
-      redirect: "manual",
-      signal: AbortSignal.timeout(15000),
-    });
-  } catch {
-    return { ok: false, reason: "unreachable", message: "Could not reach WriteHuman to verify the session. Try again." };
+  const ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+  const variants: Array<Record<string, string>> = [
+    { Cookie: cookie, Accept: "application/json", "User-Agent": ua },
+    {
+      Cookie: cookie,
+      Accept: "*/*",
+      "Accept-Language": "en-US,en;q=0.9",
+      "User-Agent": ua,
+      Origin: WRITEHUMAN_ORIGIN,
+      Referer: `${WRITEHUMAN_ORIGIN}/`,
+      "Sec-Fetch-Dest": "empty",
+      "Sec-Fetch-Mode": "cors",
+      "Sec-Fetch-Site": "same-origin",
+    },
+  ];
+  let response: Response | null = null;
+  type MeBody = { data?: { user?: { id?: unknown } } | null } | null;
+  let body = null as MeBody;
+  const statuses: number[] = [];
+  for (const headers of variants) {
+    let r: Response;
+    try {
+      r = await fetchImpl(`${WRITEHUMAN_ORIGIN}/api/me`, { headers, redirect: "manual", signal: AbortSignal.timeout(15000) });
+    } catch {
+      return { ok: false, reason: "unreachable", message: "Could not reach WriteHuman to verify the session. Try again." };
+    }
+    statuses.push(r.status);
+    let bd: MeBody = null;
+    try {
+      bd = r.ok ? await r.json() : null;
+    } catch {
+      bd = null;
+    }
+    if (r.ok && typeof bd?.data?.user?.id === "string" && bd.data.user.id) return { ok: true };
+    if (!response) {
+      response = r;
+      body = bd;
+    }
   }
+  if (!response) return { ok: false, reason: "unreachable", message: "Could not reach WriteHuman to verify the session. Try again." };
+  const pass = writeHumanPassExpiry(value);
+  detail += `; answered ${statuses.join(" then ")}${pass ? (pass.expired ? `; the login pass in this paste EXPIRED at ${pass.expiresAt.toISOString().slice(11, 16)} UTC` : `; login pass valid until ${pass.expiresAt.toISOString().slice(11, 16)} UTC`) : ""}`;
   const type = (response.headers.get("content-type") ?? "").toLowerCase();
   if (response.status === 403 && !type.includes("json")) {
-    return { ok: false, reason: "blocked", message: `WriteHuman blocked the check from our server (403, not a login answer; ${detail}). The login itself may be fine.` };
+    return { ok: false, reason: "blocked", message: `WriteHuman blocked the check from our server (${detail}). The login itself may be fine.` };
   }
   if (response.status === 401 || response.status === 403) {
-    return { ok: false, reason: "expired", message: `WriteHuman rejected this login (answered ${response.status}; ${detail}). It has expired or is incomplete. Sign in to WriteHuman again and save a fresh session.` };
-  }
-  let body: { data?: { user?: { id?: unknown } } | null } | null = null;
-  try {
-    body = response.ok ? await response.json() : null;
-  } catch {
-    body = null;
+    return { ok: false, reason: "expired", message: `WriteHuman rejected this login (${detail}). It has expired or is incomplete. Sign in to WriteHuman again and save a fresh session.` };
   }
   if (response.ok && typeof body?.data?.user?.id === "string" && body.data.user.id) return { ok: true };
   if (response.ok || (response.status >= 300 && response.status < 400)) {
-    return { ok: false, reason: "expired", message: `WriteHuman did not recognise this login (answered ${response.status}; ${detail}). Sign in to WriteHuman again and save a fresh session.` };
+    return { ok: false, reason: "expired", message: `WriteHuman did not recognise this login (${detail}). Sign in to WriteHuman again and save a fresh session.` };
   }
-  return { ok: false, reason: "unreachable", message: `WriteHuman answered with an error (${response.status}; ${detail}). Try again.` };
+  return { ok: false, reason: "unreachable", message: `WriteHuman answered with an error (${detail}). Try again.` };
 }
