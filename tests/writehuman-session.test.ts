@@ -1,6 +1,6 @@
 /** Run: bun tests/writehuman-session.test.ts */
 import assert from "node:assert/strict";
-import { buildWriteHumanCookieHeader, verifyWriteHumanSession } from "../src/lib/writehuman-session.server";
+import { buildWriteHumanCookieHeader, parseWriteHumanCookies, verifyWriteHumanSession } from "../src/lib/writehuman-session.server";
 
 // Cookie export formats
 assert.equal(buildWriteHumanCookieHeader(JSON.stringify([{ name: "a", value: "1", domain: ".writehuman.ai" }, { name: "b", value: "2", domain: "evil.com" }])), "a=1");
@@ -30,4 +30,13 @@ assert.equal(bad.ok === false && bad.reason, "invalid");
 let url = "";
 await verifyWriteHumanSession(session, (async (u: string) => { url = u; return new Response("{}", { status: 401 }); }) as unknown as typeof fetch);
 assert.equal(url, "https://writehuman.ai/api/me");
+// Counts are reported without exposing values
+const counted = parseWriteHumanCookies(JSON.stringify([{ name: "a", value: "1" }, { name: "b", value: "x y" }]));
+assert.equal(counted.used, 1);
+assert.equal(counted.skipped, 1);
+const rejected = await verifyWriteHumanSession(session, reply(401, { data: null, error: "Unauthorized" }));
+assert.equal(rejected.ok === false && /401; 1 cookie sent/.test(rejected.message), true);
+// A non-JSON 403 is a block, not an expired login
+const blocked = await verifyWriteHumanSession(session, (async () => new Response("<html>challenge</html>", { status: 403, headers: { "content-type": "text/html" } })) as unknown as typeof fetch);
+assert.equal(blocked.ok === false && blocked.reason, "blocked");
 console.log("writehuman-session: ok");

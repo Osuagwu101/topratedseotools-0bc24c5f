@@ -50,7 +50,7 @@ const COOKIE_VALUE = /^[^\x00-\x1f\x7f;,\s"\\]*$/;
  * Accepts a cookie export (array of cookies, or {cookies:[...]}) or a plain
  * {name: value} map, and returns the Cookie header for writehuman.ai.
  */
-export function buildWriteHumanCookieHeader(value: string): string {
+export function parseWriteHumanCookies(value: string): { header: string; used: number; skipped: number } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(value);
@@ -59,13 +59,17 @@ export function buildWriteHumanCookieHeader(value: string): string {
   }
   const root = parsed as { cookies?: unknown } | null;
   const list: Array<{ name: string; value: string }> = [];
+  let skipped = 0;
   const add = (name: unknown, val: unknown, domain?: unknown) => {
     if (typeof name !== "string" || typeof val !== "string") return;
     if (typeof domain === "string") {
       const d = domain.replace(/^\./, "").toLowerCase();
       if (d !== "writehuman.ai" && !d.endsWith(".writehuman.ai")) return;
     }
-    if (!COOKIE_NAME.test(name) || !COOKIE_VALUE.test(val)) return;
+    if (!COOKIE_NAME.test(name) || !COOKIE_VALUE.test(val)) {
+      skipped++;
+      return;
+    }
     list.push({ name, value: val });
   };
   const source = Array.isArray(parsed) ? parsed : Array.isArray(root?.cookies) ? (root!.cookies as unknown[]) : null;
@@ -78,12 +82,16 @@ export function buildWriteHumanCookieHeader(value: string): string {
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) add(k, v);
   }
   if (!list.length) throw new Error("The session has no usable writehuman.ai cookies.");
-  return list.map((c) => `${c.name}=${c.value}`).join("; ");
+  return { header: list.map((c) => `${c.name}=${c.value}`).join("; "), used: list.length, skipped };
+}
+
+export function buildWriteHumanCookieHeader(value: string): string {
+  return parseWriteHumanCookies(value).header;
 }
 
 export type WriteHumanVerification =
   | { ok: true }
-  | { ok: false; reason: "expired" | "unreachable" | "invalid"; message: string };
+  | { ok: false; reason: "expired" | "blocked" | "unreachable" | "invalid"; message: string };
 
 /** Asks WriteHuman who this login belongs to. Secret values are never returned or logged. */
 export async function verifyWriteHumanSession(
@@ -91,8 +99,11 @@ export async function verifyWriteHumanSession(
   fetchImpl: typeof fetch = fetch,
 ): Promise<WriteHumanVerification> {
   let cookie: string;
+  let detail: string;
   try {
-    cookie = buildWriteHumanCookieHeader(value);
+    const parsed = parseWriteHumanCookies(value);
+    cookie = parsed.header;
+    detail = `${parsed.used} cookie${parsed.used === 1 ? "" : "s"} sent${parsed.skipped ? `, ${parsed.skipped} skipped (unsendable characters)` : ""}`;
   } catch (error) {
     return { ok: false, reason: "invalid", message: error instanceof Error ? error.message : "Invalid session." };
   }
@@ -110,8 +121,12 @@ export async function verifyWriteHumanSession(
   } catch {
     return { ok: false, reason: "unreachable", message: "Could not reach WriteHuman to verify the session. Try again." };
   }
+  const type = (response.headers.get("content-type") ?? "").toLowerCase();
+  if (response.status === 403 && !type.includes("json")) {
+    return { ok: false, reason: "blocked", message: `WriteHuman blocked the check from our server (403, not a login answer; ${detail}). The login itself may be fine.` };
+  }
   if (response.status === 401 || response.status === 403) {
-    return { ok: false, reason: "expired", message: "WriteHuman rejected this login. It has expired or is wrong. Sign in to WriteHuman again and save a fresh session." };
+    return { ok: false, reason: "expired", message: `WriteHuman rejected this login (answered ${response.status}; ${detail}). It has expired or is incomplete. Sign in to WriteHuman again and save a fresh session.` };
   }
   let body: { data?: { user?: { id?: unknown } } | null } | null = null;
   try {
@@ -121,7 +136,7 @@ export async function verifyWriteHumanSession(
   }
   if (response.ok && typeof body?.data?.user?.id === "string" && body.data.user.id) return { ok: true };
   if (response.ok || (response.status >= 300 && response.status < 400)) {
-    return { ok: false, reason: "expired", message: "WriteHuman did not recognise this login. Sign in to WriteHuman again and save a fresh session." };
+    return { ok: false, reason: "expired", message: `WriteHuman did not recognise this login (answered ${response.status}; ${detail}). Sign in to WriteHuman again and save a fresh session.` };
   }
-  return { ok: false, reason: "unreachable", message: `WriteHuman answered with an error (${response.status}). Try again.` };
+  return { ok: false, reason: "unreachable", message: `WriteHuman answered with an error (${response.status}; ${detail}). Try again.` };
 }
