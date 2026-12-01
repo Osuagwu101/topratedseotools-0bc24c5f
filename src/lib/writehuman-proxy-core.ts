@@ -101,7 +101,9 @@ export function rewriteWriteHumanBody(text: string, publicOrigin: string) {
   return text
     .replace(/https:\/\/(?:www\.)?writehuman\.ai/gi, publicOrigin)
     .replace(/https:\\\/\\\/(?:www\.)?writehuman\.ai/gi, publicOrigin.replace(/\//g, "\\/"))
-    .replace(/\/\/(?:www\.)?writehuman\.ai(?![A-Za-z0-9.-])/gi, `//${host}`);
+    .replace(/\/\/(?:www\.)?writehuman\.ai(?![A-Za-z0-9.-])/gi, `//${host}`)
+    // Quoted bare host, e.g. a script checking location.hostname against "writehuman.ai".
+    .replace(/(["'`])(?:www\.)?writehuman\.ai\1/gi, (_m, q: string) => `${q}${host}${q}`);
 }
 
 const SECRET_KEYS = /^(?:access_token|refresh_token|provider_token|provider_refresh_token|token|jwt|id_token)$/i;
