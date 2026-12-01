@@ -1,5 +1,5 @@
 import {
-  cookieHeaderFromJar, isBlockedWriteHumanPath, jarFromVault, mergeSetCookies,
+  injectWriteHumanGuard, cookieHeaderFromJar, isBlockedWriteHumanPath, jarFromVault, mergeSetCookies,
   redactWriteHumanJson, rewriteWriteHumanBody, vaultFromJar,
 } from "../src/lib/writehuman-proxy-core";
 let failed = 0;
@@ -18,5 +18,6 @@ ok(rewriteWriteHumanBody('<a href="https://writehuman.ai/x">', "https://w.exampl
 ok(rewriteWriteHumanBody('if(location.hostname!=="writehuman.ai")x()', "https://w.example.com") === 'if(location.hostname!=="w.example.com")x()', "rewrites quoted host check");
 const r = redactWriteHumanJson({ data: { user: { email: "me@a.com" }, access_token: "T", s: { refresh_token: "R" } } }) as any;
 ok(!JSON.stringify(r).includes("me@a.com") && !("access_token" in r.data) && !("refresh_token" in r.data.s), "redacts tokens and email");
+ok(injectWriteHumanGuard("<html><head><title>x</title></head>").startsWith("<html><head><script>"), "guard injected first in head");
 if (failed) process.exit(1);
 console.log("writehuman-proxy tests passed");

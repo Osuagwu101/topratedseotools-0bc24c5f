@@ -15,6 +15,7 @@ import {
   WRITEHUMAN_ORIGIN,
   cookieHeaderFromJar,
   isBlockedWriteHumanPath,
+  injectWriteHumanGuard,
   isWriteHumanSignInPath,
   jarFromVault,
   mergeSetCookies,
@@ -340,7 +341,8 @@ export async function handleWriteHumanProxyRequest(request: Request): Promise<Re
     return new Response(next, { status: upstream.status, headers: out });
   }
   if (/(text\/html|javascript|text\/css|json|xml)/.test(type)) {
-    const text = rewriteWriteHumanBody(await upstream.text(), publicOrigin);
+    let text = rewriteWriteHumanBody(await upstream.text(), publicOrigin);
+    if (type.includes("text/html")) text = injectWriteHumanGuard(text);
     return new Response(text, { status: upstream.status, headers: out });
   }
   return new Response(request.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers: out });
