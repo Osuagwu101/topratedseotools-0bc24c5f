@@ -6,6 +6,7 @@ import {
   getWriteHumanSessionStatus,
   removeWriteHumanSession,
   saveWriteHumanSession,
+  verifyStoredWriteHumanSession,
 } from "@/lib/writehuman-session.functions";
 
 const queryKey = ["admin-writehuman-session-status"];
@@ -16,6 +17,8 @@ export function ToolWorkspaceSetupCard() {
   const getStatus = useServerFn(getWriteHumanSessionStatus);
   const saveSession = useServerFn(saveWriteHumanSession);
   const removeSession = useServerFn(removeWriteHumanSession);
+  const verifySession = useServerFn(verifyStoredWriteHumanSession);
+  const [verifyMessage, setVerifyMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const queryClient = useQueryClient();
   const status = useQuery({ queryKey, queryFn: () => getStatus(), retry: false });
   const save = useMutation({
@@ -27,7 +30,12 @@ export function ToolWorkspaceSetupCard() {
     mutationFn: () => removeSession(),
     onSettled: () => queryClient.invalidateQueries({ queryKey }),
   });
-  const busy = save.isPending || remove.isPending;
+  const verify = useMutation({
+    mutationFn: () => verifySession(),
+    onSuccess: (result) => setVerifyMessage({ ok: result.ok, text: result.message }),
+    onError: (e) => setVerifyMessage({ ok: false, text: e instanceof Error ? e.message : "Could not verify." }),
+  });
+  const busy = save.isPending || remove.isPending || verify.isPending;
   const error = saveError || remove.error?.message;
 
   return (
@@ -44,8 +52,9 @@ export function ToolWorkspaceSetupCard() {
           remove.reset();
           setSaveError("");
           try {
-            await save.mutateAsync(session);
+            const saved = await save.mutateAsync(session);
             setSession("");
+            setVerifyMessage({ ok: true, text: saved.message });
           } catch (error) {
             setSaveError(error instanceof Error ? error.message : "Could not save the session.");
           } finally {
@@ -53,18 +62,25 @@ export function ToolWorkspaceSetupCard() {
           }
         }}>
           <p role="status" className="text-sm">
-            {status.data.stored ? "Session stored · Unverified" : "No session stored"}
+            {status.data.stored ? "Session stored (checked with WriteHuman when saved)" : "No session stored"}
           </p>
           <label htmlFor="writehuman-session" className="block text-sm font-medium">Session JSON</label>
           <textarea id="writehuman-session" value={session} onChange={(event) => setSession(event.target.value)}
             rows={5} maxLength={65536} spellCheck={false} autoComplete="off" disabled={busy}
             className="w-full rounded-md border bg-background p-3 font-mono text-sm" />
+          {verifyMessage && <p role={verifyMessage.ok ? "status" : "alert"} className={verifyMessage.ok ? "text-sm" : "text-sm text-destructive"}>{verifyMessage.text}</p>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <div className="flex flex-wrap gap-2">
             <button type="submit" disabled={busy || !session.trim()}
               className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50">
               {save.isPending ? "Saving…" : "Save session"}
             </button>
+            {status.data.stored && (
+              <button type="button" disabled={busy} className="rounded-md border px-4 py-2 text-sm disabled:opacity-50"
+                onClick={() => { setVerifyMessage(null); verify.mutate(); }}>
+                {verify.isPending ? "Checking…" : "Verify connection"}
+              </button>
+            )}
             {status.data.stored && (
               <button type="button" disabled={busy} className="rounded-md border px-4 py-2 text-sm disabled:opacity-50"
                 onClick={() => {
