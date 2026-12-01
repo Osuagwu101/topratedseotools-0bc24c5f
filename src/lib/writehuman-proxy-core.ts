@@ -1,0 +1,128 @@
+/* Pure helpers for the WriteHuman proxy (no database, no network). */
+
+export const WRITEHUMAN_HOST = "writehuman.ai";
+export const WRITEHUMAN_ORIGIN = `https://${WRITEHUMAN_HOST}`;
+
+export type JarCookie = { name: string; value: string };
+
+/** Pages and APIs writers must never reach through the shared account. */
+const BLOCKED_PATHS: RegExp[] = [
+  /^\/history(?:\/|$)/i,
+  /^\/myaccount(?:\/|$)/i,
+  /^\/account(?:\/|$)/i,
+  /^\/api\/account(?:\/|$)/i,
+  /^\/api\/stripe(?:\/|$)/i,
+  /^\/api\/admin(?:\/|$)/i,
+  /^\/api\/retention(?:\/|$)/i,
+  /^\/api\/join(?:\/|$)/i,
+  /^\/api\/auth\/(?:login|signup|logout|bubble-migrate)(?:\/|$)/i,
+  /^\/(?:login|signin|sign-in|signup|sign-up|logout|signout|register|reset-password|forgot-password)(?:\/|$)/i,
+  /^\/auth(?:\/|$)/i,
+  /^\/(?:billing|pricing|checkout|subscription|settings|api-keys|api\/keys)(?:\/|$)/i,
+];
+
+export function isBlockedWriteHumanPath(pathname: string) {
+  return BLOCKED_PATHS.some((re) => re.test(pathname));
+}
+
+/** WriteHuman sending the writer to a sign-in page means the saved login stopped working. */
+export function isWriteHumanSignInPath(pathname: string) {
+  return /^\/(?:login|signin|sign-in|signup|sign-up|auth(?:\/|$))/i.test(pathname);
+}
+
+export function writeHumanLoginIsExpiredResponse(status: number, pathname: string) {
+  return status === 401 && /^\/api\/(?:me|auth\/session)(?:\/|$)/i.test(pathname);
+}
+
+/** Vault format -> cookie jar. Accepts an array, {cookies:[...]}, or a {name:value} map. */
+export function jarFromVault(raw: string): JarCookie[] {
+  const parsed: unknown = JSON.parse(raw);
+  const root = parsed as { cookies?: unknown } | null;
+  const out = new Map<string, string>();
+  const source = Array.isArray(parsed) ? parsed : Array.isArray(root?.cookies) ? (root!.cookies as unknown[]) : null;
+  if (source) {
+    for (const c of source) {
+      const o = c as { name?: unknown; value?: unknown; domain?: unknown };
+      if (!o || typeof o.name !== "string" || typeof o.value !== "string") continue;
+      if (typeof o.domain === "string") {
+        const d = o.domain.replace(/^\./, "").toLowerCase();
+        if (d !== WRITEHUMAN_HOST && !d.endsWith("." + WRITEHUMAN_HOST)) continue;
+      }
+      out.set(o.name, o.value);
+    }
+  } else if (parsed && typeof parsed === "object") {
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) if (typeof v === "string") out.set(k, v);
+  }
+  return [...out].map(([name, value]) => ({ name, value }));
+}
+
+export function vaultFromJar(jar: JarCookie[]): string {
+  return JSON.stringify(jar.map((c) => ({ name: c.name, value: c.value, domain: WRITEHUMAN_HOST, path: "/" })));
+}
+
+export function cookieHeaderFromJar(jar: JarCookie[]) {
+  return jar.map((c) => `${c.name}=${c.value}`).join("; ");
+}
+
+/** Applies upstream Set-Cookie headers to the jar. Returns the new jar and whether it changed. */
+export function mergeSetCookies(jar: JarCookie[], setCookies: string[], now = Date.now()) {
+  const map = new Map(jar.map((c) => [c.name, c.value] as const));
+  let changed = false;
+  for (const line of setCookies) {
+    const parts = line.split(";");
+    const eq = parts[0].indexOf("=");
+    if (eq <= 0) continue;
+    const name = parts[0].slice(0, eq).trim();
+    const value = parts[0].slice(eq + 1).trim();
+    let remove = value === "";
+    for (const attr of parts.slice(1)) {
+      const [k, ...rest] = attr.split("=");
+      const key = k.trim().toLowerCase();
+      const val = rest.join("=").trim();
+      if (key === "max-age" && Number(val) <= 0) remove = true;
+      if (key === "expires") {
+        const t = Date.parse(val);
+        if (Number.isFinite(t) && t <= now) remove = true;
+      }
+    }
+    if (remove) {
+      if (map.delete(name)) changed = true;
+    } else if (map.get(name) !== value) {
+      map.set(name, value);
+      changed = true;
+    }
+  }
+  return { jar: [...map].map(([name, value]) => ({ name, value })), changed };
+}
+
+/** Makes the page talk to the proxy host instead of writehuman.ai. */
+export function rewriteWriteHumanBody(text: string, publicOrigin: string) {
+  const host = new URL(publicOrigin).host;
+  return text
+    .replace(/https:\/\/(?:www\.)?writehuman\.ai/gi, publicOrigin)
+    .replace(/https:\\\/\\\/(?:www\.)?writehuman\.ai/gi, publicOrigin.replace(/\//g, "\\/"))
+    .replace(/\/\/(?:www\.)?writehuman\.ai(?![A-Za-z0-9.-])/gi, `//${host}`);
+}
+
+const SECRET_KEYS = /^(?:access_token|refresh_token|provider_token|provider_refresh_token|token|jwt|id_token)$/i;
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+
+/** Takes login tokens and the shared account's email out of JSON the writer's browser receives. */
+export function redactWriteHumanJson(value: unknown, depth = 0): unknown {
+  if (depth > 12) return value;
+  if (Array.isArray(value)) return value.map((v) => redactWriteHumanJson(v, depth + 1));
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (SECRET_KEYS.test(k)) continue;
+      out[k] = redactWriteHumanJson(v, depth + 1);
+    }
+    return out;
+  }
+  if (typeof value === "string") return value.replace(EMAIL, "account@topratedseotools.com");
+  return value;
+}
+
+export function shouldRedactJson(pathname: string) {
+  return /^\/api\/(?:me|auth\/session|auth\/heartbeat)(?:\/|$)/i.test(pathname);
+}

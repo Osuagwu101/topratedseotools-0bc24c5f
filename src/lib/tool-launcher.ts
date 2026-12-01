@@ -9,6 +9,7 @@ import { startStealthWriterProxyLaunch } from "@/lib/stealthwriter-proxy.functio
 import { startPhraslyProxyLaunch } from "@/lib/phrasly-proxy.functions";
 import { startChatGPTProxyLaunch } from "@/lib/chatgpt-proxy.functions";
 import { startClaudeProxyLaunch } from "@/lib/claude-proxy.functions";
+import { startWriteHumanProxyLaunch } from "@/lib/writehuman-proxy.functions";
 import { startGrammarlyProxyLaunch } from "@/lib/grammarly-proxy.functions";
 import { startQuillBotProxyLaunch } from "@/lib/quillbot-app-launch.functions";
 import { validateSneakWriteLaunchUrl } from "@/lib/direct-sso-url";
@@ -51,7 +52,7 @@ function validateClientLaunchUrl(
     }
     return launchUrl;
   }
-  if (toolSlug === "grammarly" || toolSlug === "claude" || toolSlug === "quillbot") {
+  if (toolSlug === "grammarly" || toolSlug === "claude" || toolSlug === "quillbot" || toolSlug === "writehuman") {
     const launchUrl = new URL(rawUrl);
     const dedicated =
       !!trustedProxyOrigin &&
@@ -95,11 +96,6 @@ export async function launchTool(
   setting?: Pick<ToolSetting, "one_click_auth_enabled" | "official_login_url" | "launch_mode">,
   options?: { grantAccess?: boolean },
 ): Promise<LaunchResult> {
-  if (tool.slug === "writehuman") {
-    const errorMsg="WriteHuman provider connection is not configured. Private drafts are available from your dashboard.";
-    toast.error(errorMsg);
-    return {status:"error",error:errorMsg};
-  }
   // Claude access is decided by the server. A missing or stale client setting
   // must never send a writer to the public Claude login.
   const useOneClick = tool.slug === "claude" || !!setting?.one_click_auth_enabled;
@@ -152,6 +148,8 @@ export async function launchTool(
               ? await startPhraslyProxyLaunch()
               : tool.slug === "claude"
                 ? await startClaudeProxyLaunch()
+              : tool.slug === "writehuman"
+                ? await startWriteHumanProxyLaunch()
               : tool.slug === "grammarly"
                 ? await startGrammarlyProxyLaunch()
               : tool.slug === "quillbot"
@@ -181,6 +179,7 @@ export async function launchTool(
           tool.slug === "phrasly" ||
           tool.slug === "chatgpt" ||
           tool.slug === "grammarly" ||
+          tool.slug === "writehuman" ||
           tool.slug === "claude" ||
           tool.slug === "quillbot") &&
         "proxy_origin" in result &&
