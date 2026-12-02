@@ -32,7 +32,7 @@ export const startSessionOnlyOneClickAuth = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     blockLegacyPhraslyBrowserFlow(data.tool_slug);
-    if (data.tool_slug === "writehuman") throw new Error("WriteHuman provider connection is not configured.");
+    if ((data.tool_slug === "writehuman" || data.tool_slug === "jenni")) throw new Error("This tool uses its dedicated OneClick connection. Open it from your dashboard.");
     if (data.tool_slug === "chatgpt") {
       throw new Error(
         "ChatGPT secure launch is not enabled yet. Admin is still configuring the authorised session.",

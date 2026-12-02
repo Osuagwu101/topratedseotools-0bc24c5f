@@ -1,3 +1,4 @@
+import { startJenniProxyLaunch } from "@/lib/jenni-proxy.functions";
 /** Reusable Launch Tool service. */
 import { toast } from "sonner";
 import type { Tool } from "@/lib/tools-data";
@@ -52,7 +53,7 @@ function validateClientLaunchUrl(
     }
     return launchUrl;
   }
-  if (toolSlug === "grammarly" || toolSlug === "claude" || toolSlug === "quillbot" || toolSlug === "writehuman") {
+  if (toolSlug === "grammarly" || toolSlug === "claude" || toolSlug === "quillbot" || toolSlug === "writehuman" || toolSlug === "jenni") {
     const launchUrl = new URL(rawUrl);
     const dedicated =
       !!trustedProxyOrigin &&
@@ -148,6 +149,8 @@ export async function launchTool(
               ? await startPhraslyProxyLaunch()
               : tool.slug === "claude"
                 ? await startClaudeProxyLaunch()
+              : tool.slug === "jenni"
+                ? await startJenniProxyLaunch()
               : tool.slug === "writehuman"
                 ? await startWriteHumanProxyLaunch()
               : tool.slug === "grammarly"
@@ -180,6 +183,7 @@ export async function launchTool(
           tool.slug === "chatgpt" ||
           tool.slug === "grammarly" ||
           tool.slug === "writehuman" ||
+          tool.slug === "jenni" ||
           tool.slug === "claude" ||
           tool.slug === "quillbot") &&
         "proxy_origin" in result &&

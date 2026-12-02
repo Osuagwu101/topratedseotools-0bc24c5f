@@ -75,6 +75,12 @@ export function getToolLogo(domain: string): string {
 
 export const TOOLS: Tool[] = [
   {
+    slug: "jenni", name: "Jenni AI", tagline: "AI-assisted academic writing and citations",
+    description: "Write, edit and organise academic documents with Jenni AI. Access is managed from your TopRated dashboard.",
+    icon: PenLine, domain: "jenni.ai", category: "Writing", access: "pro", featured: false,
+    features: ["Academic document editor", "AI-assisted writing and editing", "Citation and reference management"],
+  },
+  {
     slug: "stealthwriter",
     name: "Stealthwriter",
     tagline: "Humanize AI text — undetectable",

@@ -1,0 +1,17 @@
+import {strict as assert} from "node:assert";
+import {jenniTarget,rewriteJenniBody,jenniPlaceholder,injectJenniBootstrap,blockedJenniPath,JENNI_ORIGIN} from "../src/lib/jenni-proxy-core";
+import type {JenniSession} from "../src/lib/jenni-session.server";
+const session:JenniSession={version:1,uid:"owner",idToken:"real-private-id-token",refreshToken:"real-private-refresh",expiresAt:Date.now()+3600000,cookies:[]};
+assert.equal(jenniTarget("//evil.example/path","").origin,JENNI_ORIGIN);
+assert.equal(jenniTarget("/api/editor","?a=1").href,JENNI_ORIGIN+"/api/editor?a=1");
+assert.throws(()=>jenniTarget("/__jenni_upstream/evil.example/x",""),/Unsupported/);
+assert.equal(jenniTarget("/__jenni_upstream/firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel","").origin,"https://firestore.googleapis.com");
+for(const p of ["/billing","/settings/account","/api/stripe/checkout","/logout"])assert(blockedJenniPath(p));
+assert(!blockedJenniPath("/_next/static/app.js"));
+const origin="https://jenni.topratedseotools.com";
+const rewritten=rewriteJenniBody('fetch("https://app.jenni.ai/api/a");let host="firestore.googleapis.com";',origin);
+assert(rewritten.includes(origin+"/api/a"));assert(rewritten.includes("/__jenni_upstream/firestore.googleapis.com"));
+const fake=jenniPlaceholder(session);assert(!JSON.stringify(fake).includes(session.idToken));assert(!JSON.stringify(fake).includes(session.refreshToken!));assert.equal(fake.uid,session.uid);
+const html=injectJenniBootstrap("<html><head></head><body></body></html>",session,"actor-marker");
+assert(html.indexOf("firebase:authUser")>html.indexOf("<head>"));assert(!html.includes(session.idToken));assert(!html.includes(session.refreshToken!));
+console.log("Jenni fixed-host routing, external-host denial, auth placeholders, bootstrap and account-route restrictions passed");
