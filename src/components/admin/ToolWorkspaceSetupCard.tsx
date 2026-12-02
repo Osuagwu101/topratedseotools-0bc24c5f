@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   getWriteHumanSessionStatus,
   removeWriteHumanSession,
@@ -35,6 +35,13 @@ export function ToolWorkspaceSetupCard() {
     onSuccess: (result) => setVerifyMessage({ ok: result.ok, text: result.message }),
     onError: (e) => setVerifyMessage({ ok: false, text: e instanceof Error ? e.message : "Could not verify." }),
   });
+  // Check the saved login with WriteHuman whenever this card opens, so an expired login is obvious.
+  const stored = !!status.data?.stored;
+  useEffect(() => {
+    if (stored) verify.mutate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stored, status.data?.updatedAt]);
+  const loginBroken = verifyMessage?.ok === false;
   const busy = save.isPending || remove.isPending || verify.isPending;
   const error = saveError || remove.error?.message;
 
@@ -44,6 +51,12 @@ export function ToolWorkspaceSetupCard() {
       <p className="mt-2 text-sm text-muted-foreground">
         Only a Super Admin can manage the saved session. TopRated encrypts the JSON on the server.
       </p>
+      {loginBroken && stored && (
+        <p role="alert" className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+          Warning: WriteHuman is not accepting the saved login, so writers cannot use WriteHuman. Sign in to WriteHuman
+          in a private window, then paste a fresh session below. {verifyMessage?.text}
+        </p>
+      )}
       {status.isPending && <p role="status" className="mt-3 text-sm">Loading session status…</p>}
       {status.isError && <p role="alert" className="mt-3 text-sm text-destructive">{status.error.message}</p>}
       {status.data && (
