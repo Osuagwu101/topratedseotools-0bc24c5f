@@ -61,3 +61,29 @@ CHATGPT_OK output, nginx target, process cwd/commit and public 401 health afterw
 Then ask the customer to remove the failed attachment and upload it again.
 
 No customer files, balances, upstream sessions or ownership rows were changed.
+
+## Native upload-reservation fallback (2 December 2026)
+
+The current ChatGPT composer can prefetch `POST /files/upload_reservations`.
+Its successful reservation response contains a reservation ID and upload URL;
+the provider file ID arrives later in the claim-and-finish processing stream.
+The existing proxy registers ownership from successful `POST /files` responses,
+so reservation uploads bypassed registration and were subsequently rejected by
+the message attachment ownership check. The reported writer had no registered
+file ownership records and the live proxy logged rejected message file references.
+
+For writers using durable attachment storage, the proxy now answers the exact
+reservation-creation route with the native client's supported ineligible response:
+`{eligible:false,reason:"unsupported_upload_route"}`. The client falls back to
+its standard upload flow. Entitlement, device, account and provider-session
+checks run first; ownership is still assigned only from the standard successful
+provider upload response. No reservation IDs, request-supplied file IDs or
+unverified historical files are claimed for a writer.
+
+The integrated durable-history regression first reproduced forwarding the
+untracked reservation. It now checks both native and __codex-api aliases,
+no upstream reservation request, no ownership side effects, expired-access
+rejection, and the subsequent registered standard upload. Existing tests cover
+message use, saved attachments, downloads, cross-account restoration and denial
+to another writer. A failed attachment created before deployment must be removed
+from the composer and uploaded again; its ownership cannot safely be guessed.

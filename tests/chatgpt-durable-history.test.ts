@@ -38,7 +38,7 @@ sessions.forEach((s,i)=>s.token_hash=hashChatGPTProxyToken(String(i+1).repeat(43
 let offline=false;const snapshots=new Map<string,any>();let nextId=chatA;const upstreamBodies:any[]=[];
 function snapshot(id:string,prompt:string,answer:string) {const root=randomUUID(),u=randomUUID(),a=randomUUID();return {id,conversation_id:id,title:prompt,create_time:1,update_time:Date.now()/1000,current_node:a,mapping:{[root]:{id:root,parent:null,children:[u],message:null},[u]:{id:u,parent:root,children:[a],message:{id:u,author:{role:'user'},content:{content_type:'text',parts:[prompt]}}},[a]:{id:a,parent:u,children:[],message:{id:a,author:{role:'assistant'},content:{content_type:'text',parts:[answer]}}}}};}
 const sandboxLinks=new Map<string,string>();
-const providerFiles=new Map<string,Uint8Array>(),signedUploads=new Map<string,string>();let uploadCounter=0;
+const providerFiles=new Map<string,Uint8Array>(),signedUploads=new Map<string,string>();let uploadCounter=0,reservationRequests=0;
 const realFetch=globalThis.fetch;
 globalThis.fetch=(async(input:any,init:any)=>{
  const url=new URL(String(input));const h=new Headers(init?.headers);const identity=(h.get('cookie')??'').includes('official-three')?'official-three':(h.get('cookie')??'').includes('official-two')?'official-two':'official-one';
@@ -51,6 +51,9 @@ globalThis.fetch=(async(input:any,init:any)=>{
  }
  if(url.pathname==='/backend-api/estuary/content'&&['file_generated_document','file_fresh_document'].includes(url.searchParams.get('id')??''))return new Response('generated-document-bytes',{headers:{'Content-Type':'application/octet-stream'}});
  if(url.pathname==='/backend-api/estuary/content')return new Response(null,{status:302,headers:{Location:'https://uploads.blob.core.windows.net/'+url.searchParams.get('id')}});
+ if(url.pathname==='/backend-api/files/upload_reservations') {
+  reservationRequests++;return Response.json({eligible:true,reservation_id:'opaque-reservation',upload_url:'/backend-api/estuary/upload_content_bytes?reservation_id=opaque-reservation'});
+ }
  if(url.pathname==='/backend-api/files'&&init?.method==='POST') {
   const id='file_qa_'+(++uploadCounter),path='/upload-'+uploadCounter;signedUploads.set(path,id);
   const payload=JSON.parse(init.body instanceof ArrayBuffer?new TextDecoder().decode(init.body):init.body);
@@ -146,6 +149,20 @@ try {
  // Binary attachments survive expiry and a second same-slot account replacement.
  process.env.CHATGPT_ATTACHMENT_HISTORY='1';
  const {attachmentRows,readAttachment,restoreAttachments,drainAttachmentCaptures,attachmentsAccountedFor,claimOwnedGeneratedFile}=await import('../src/lib/chatgpt-attachments.server');
+ // The native composer must use its supported standard-upload fallback. A
+ // reservation has no file ID until claim_and_finish, so forwarding it loses
+ // ownership registration and later rejects the writer's own attachment.
+ const beforeReservations=(tables.chatgpt_file_owners??[]).length;
+ for(const path of ['/backend-api/files/upload_reservations','/__codex-api/files/upload_reservations/']) {
+  const reserved=await handle(req(0,path,{intended_use_case:'multimodal',entry_surface:'chat_composer',requires_gizmo_id:false,store_in_library:true,library_persistence_mode:'opportunistic'}));
+  assert.equal(reserved.status,200);
+  assert.deepEqual(await reserved.json(),{eligible:false,reason:'unsupported_upload_route'});
+ }
+ assert.equal(reservationRequests,0,'Unsupported reservation optimization must not reach the provider');
+ assert.equal((tables.chatgpt_file_owners??[]).length,beforeReservations,'Reservation or request IDs must never become file ownership');
+ tables.tool_access_grants[0].expires_at=new Date(Date.now()-1000).toISOString();
+ assert.equal((await handle(req(0,'/backend-api/files/upload_reservations',{}))).status,401,'Expired writers cannot use the fallback to bypass access checks');
+ tables.tool_access_grants[0].expires_at=new Date(Date.now()+100000).toISOString();sessions[0].status='active';
  const upload=await handle(req(0,'/__codex-api/files',{file_name:'notes.txt',file_size:18,use_case:'multimodal'}));assert.equal(upload.status,200);
  const docId=(await upload.json()).file_id;providerFiles.set(docId,new TextEncoder().encode('private-file-marker'));
  const imgUpload=await handle(req(0,'/backend-api/files',{file_name:'photo.png',file_size:18,use_case:'multimodal'}));assert.equal(imgUpload.status,200);
