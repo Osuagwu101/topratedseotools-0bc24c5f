@@ -1289,6 +1289,14 @@ export async function handleChatGPTProxyRequest(request: Request) {
     }
   }
   if(durable && attachmentStorageEnabled() && historyIdentity && isChatGptOrigin) {
+    // Reservation uploads receive their file ID later in claim_and_finish's
+    // processing stream, outside the standard upload ownership registration.
+    // The native composer explicitly supports eligible:false and then uses
+    // POST /files. Keep it on that tracked route until reservation ownership
+    // and streamed file registration are implemented together.
+    if(request.method==='POST' && /^\/backend-api\/files\/upload_reservations\/?$/.test(target.pathname)) {
+      return jsonResponse({eligible:false,reason:'unsupported_upload_route'},200);
+    }
     const filePath=target.pathname.match(/^\/backend-api\/files\/(?:download\/)?(file[-_][A-Za-z0-9_-]+)(?:\/|$)/);
     try {
      const fileId=filePath?.[1]??(target.pathname==='/backend-api/estuary/content'?target.searchParams.get('id'):null);
