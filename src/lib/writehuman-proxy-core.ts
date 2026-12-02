@@ -140,3 +140,29 @@ export function injectWriteHumanGuard(html: string) {
   if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + WRITEHUMAN_NAV_GUARD);
   return WRITEHUMAN_NAV_GUARD + html;
 }
+
+const b64url = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+
+/** Cookie name the WriteHuman page reads, taken from the saved login (falls back to the known one). */
+export function placeholderCookieName(jar: JarCookie[]) {
+  const hit = jar.map((c) => c.name.match(/^(sb-.+-auth-token)(?:\.\d+)?$/)).find(Boolean);
+  return hit ? hit[1] : "sb-hicfsbrfkzsxbwayibfm-auth-token";
+}
+
+/**
+ * A look-alike login for the writer's browser so the WriteHuman page shows the signed-in
+ * state. It holds no real token: the proxy never forwards it and uses the saved login instead.
+ */
+export function buildPlaceholderSession(user: { id?: unknown; created_at?: unknown; email?: unknown }, now = Date.now()) {
+  const iat = Math.floor(now / 1000);
+  const exp = iat + 86400 * 300;
+  const id = String(user.id ?? "");
+  // Never put the shared account's real email in the writer's browser.
+  const email = "account@topratedseotools.com";
+  const jwt = [b64url({ alg: "HS256", typ: "JWT" }), b64url({ sub: id, role: "authenticated", aud: "authenticated", exp, iat, email }), b64url("placeholder")].join(".");
+  const session = {
+    access_token: jwt, token_type: "bearer", expires_in: 86400 * 300, expires_at: exp, refresh_token: "placeholder",
+    user: { id, aud: "authenticated", role: "authenticated", email, app_metadata: { provider: "email" }, user_metadata: {}, created_at: user.created_at ?? null },
+  };
+  return "base64-" + b64url(session);
+}
