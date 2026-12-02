@@ -1,5 +1,5 @@
 import {
-  injectWriteHumanGuard, cookieHeaderFromJar, isBlockedWriteHumanPath, jarFromVault, mergeSetCookies,
+  buildPlaceholderSession, placeholderCookieName, injectWriteHumanGuard, cookieHeaderFromJar, isBlockedWriteHumanPath, jarFromVault, mergeSetCookies,
   redactWriteHumanJson, rewriteWriteHumanBody, vaultFromJar,
 } from "../src/lib/writehuman-proxy-core";
 let failed = 0;
@@ -20,5 +20,10 @@ const r = redactWriteHumanJson({ data: { user: { email: "me@a.com" }, access_tok
 ok(!JSON.stringify(r).includes("me@a.com") && !("access_token" in r.data) && !("refresh_token" in r.data.s), "redacts tokens and email");
 ok(injectWriteHumanGuard("<html><head><title>x</title></head>").startsWith("<html><head><script>"), "guard injected first in head");
 ok(cookieHeaderFromJar(mergeSetCookies(jarFromVault(JSON.stringify({a:"1"})), ["a=; Max-Age=0"], Date.now(), true).jar) === "a=1", "keepOnDelete keeps the login");
+const ph = buildPlaceholderSession({ id: "u1", created_at: "2026-01-01", email: "x@y.com" });
+const phJson = JSON.parse(Buffer.from(ph.slice(7), "base64url").toString());
+ok(ph.startsWith("base64-") && phJson.user.id === "u1" && phJson.refresh_token === "placeholder" && phJson.expires_at > Date.now() / 1000 + 86400, "placeholder session shape");
+ok(!ph.includes("x@y.com") && !Buffer.from(ph.slice(7), "base64url").toString().includes("x@y.com"), "placeholder hides the real email");
+ok(placeholderCookieName([{ name: "sb-abc-auth-token.0", value: "x" }]) === "sb-abc-auth-token", "cookie name from vault");
 if (failed) process.exit(1);
 console.log("writehuman-proxy tests passed");

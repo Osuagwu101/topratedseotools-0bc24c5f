@@ -15,7 +15,9 @@ import {
   WRITEHUMAN_ORIGIN,
   cookieHeaderFromJar,
   isBlockedWriteHumanPath,
+  buildPlaceholderSession,
   injectWriteHumanGuard,
+  placeholderCookieName,
   isWriteHumanSignInPath,
   jarFromVault,
   mergeSetCookies,
@@ -80,6 +82,25 @@ async function loadVault() {
   }
   const snapshot = String(data.encrypted_payload);
   return { snapshot, jar: jarFromVault(decryptWriteHumanSession(snapshot)) };
+}
+
+let meCache: { at: number; user: any } | null = null;
+
+/** Who the shared account is, as WriteHuman reports it (used only to build the placeholder login). */
+async function sharedAccountUser(jar: { name: string; value: string }[]) {
+  if (meCache && Date.now() - meCache.at < 10 * 60_000) return meCache.user;
+  try {
+    const r = await fetch(`${WRITEHUMAN_ORIGIN}/api/me`, {
+      headers: { cookie: cookieHeaderFromJar(jar), accept: "application/json" },
+      redirect: "manual", signal: AbortSignal.timeout(10_000),
+    });
+    if (!r.ok) return null;
+    const user = (await r.json())?.data?.user ?? null;
+    if (user) meCache = { at: Date.now(), user };
+    return user;
+  } catch {
+    return null;
+  }
 }
 
 let persistChain: Promise<unknown> = Promise.resolve();
@@ -342,7 +363,16 @@ export async function handleWriteHumanProxyRequest(request: Request): Promise<Re
   }
   if (/(text\/html|javascript|text\/css|json|xml)/.test(type)) {
     let text = rewriteWriteHumanBody(await upstream.text(), publicOrigin);
-    if (type.includes("text/html")) text = injectWriteHumanGuard(text);
+    if (type.includes("text/html")) {
+      text = injectWriteHumanGuard(text);
+      const name = placeholderCookieName(jar);
+      if (cookieValue(request, name) === null) {
+        const user = await sharedAccountUser(jar);
+        if (user) {
+          out.append("Set-Cookie", `${name}=${buildPlaceholderSession(user)}; Path=/; Secure; SameSite=Lax; Max-Age=86400`);
+        }
+      }
+    }
     return new Response(text, { status: upstream.status, headers: out });
   }
   return new Response(request.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers: out });
