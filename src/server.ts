@@ -1,3 +1,4 @@
+import { handleJenniProxyRequest, isDedicatedJenniProxyRequest } from "./lib/jenni-proxy.server";
 import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
@@ -85,6 +86,7 @@ export default {
         return await handleGrammarlyProxyRequest(request);
       }
       if (isDedicatedWriteHumanProxyRequest(request)) return await handleWriteHumanProxyRequest(request);
+      if (isDedicatedJenniProxyRequest(request)) return await handleJenniProxyRequest(request);
       const dedicatedStealthWriterHost = isDedicatedStealthWriterProxyRequest(request);
       const dedicatedPhraslyHost = isDedicatedPhraslyProxyRequest(request);
       const dedicatedChatGPTHost = isDedicatedChatGPTProxyRequest(request);

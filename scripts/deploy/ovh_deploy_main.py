@@ -32,6 +32,7 @@ EXTRA_NGINX_CFGS = [
     Path("/etc/nginx/sites-enabled/grammarly-proxy"),
     Path("/etc/nginx/sites-enabled/claude-proxy"),
     Path("/etc/nginx/sites-enabled/writehuman-proxy"),
+    Path("/etc/nginx/sites-enabled/jenni-proxy"),
 ]
 # Dedicated hosts answer 401 to an anonymous request (no proxy session) when
 # healthy. Only hosts whose nginx file actually points at the app are checked.
@@ -40,6 +41,7 @@ DEDICATED_HOST_CHECKS = {
     "/etc/nginx/sites-enabled/claude-proxy": ("https://claude.topratedseotools.com/", {"401"}),
     "/etc/nginx/sites-enabled/grammarly-proxy": ("https://grammarly.topratedseotools.com/", {"401"}),
     "/etc/nginx/sites-enabled/writehuman-proxy": ("https://writehuman.topratedseotools.com/", {"401"}),
+    "/etc/nginx/sites-enabled/jenni-proxy": ("https://jenni.topratedseotools.com/", {"401"}),
 }
 # Grammarly live-checking WebSocket relay (nginx /__ws/ on the Grammarly host).
 GRAMMARLY_WS_NAME = "trst-grammarly-ws"

@@ -4,7 +4,7 @@
 # tests/claude-*.test.ts or tests/chatgpt-*.test.ts are picked up automatically.
 set -u
 fail=0
-for t in tests/claude-*.test.ts tests/chatgpt-*.test.ts tests/writehuman-*.test.ts; do
+for t in tests/claude-*.test.ts tests/chatgpt-*.test.ts tests/writehuman-*.test.ts tests/jenni-*.test.ts; do
   if grep -qE '^test\(|from "bun:test"' "$t"; then
     bun test "$t" >/tmp/oneclick-test.log 2>&1
   else
