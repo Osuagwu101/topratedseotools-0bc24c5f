@@ -4,7 +4,7 @@ import {decryptChatGptSession} from './chatgpt-session.server';
 import {captureConversation,threadForAlias,historyLink,HistoryUpstreamError,historyIssue} from './chatgpt-history.server';
 import type {ChatGptProviderAccount} from './chatgpt-account-policy';
 /** Idempotent: imports only explicitly owned chats; never claims provider-wide history. */
-export async function backupChatGptAccount(account:ChatGptProviderAccount,encrypted:string,legacyAttachments=false) {
+export async function backupChatGptAccount(account:ChatGptProviderAccount,encrypted:string,legacyAttachments=false,options:{preserveMissingLedger?:boolean}={}) {
  const {drainAttachmentCaptures,attachmentsAccountedFor}=await import('./chatgpt-attachments.server');
  await drainAttachmentCaptures();
  const {buildChatGPTCookieHeader}=await import('./chatgpt-proxy.server');
@@ -34,11 +34,26 @@ export async function backupChatGptAccount(account:ChatGptProviderAccount,encryp
    } catch(error) {
     if(error instanceof HistoryUpstreamError && error.status===404) {
      if(saved){if(await attachmentsAccountedFor(row.user_id,saved.id,saved.snapshot))alreadySaved++;else failed++;}
-     else {await historyIssue(row.user_id,account,row.conversation_id,'upstream_missing');unavailable++;}
+     else if(options.preserveMissingLedger) {
+      // A replacement login may belong to a different official account. Its 404
+      // cannot prove that an unsaved conversation on the old account is gone.
+      const {data:issue,error}=await (supabaseAdmin as any).from('chatgpt_history_backup_issues').select('status').eq('user_id',row.user_id).eq('provider_account_key',account).eq('conversation_id',row.conversation_id).maybeSingle();
+      if(error)throw Error('Could not check the history backup ledger.');
+      if(issue?.status==='upstream_missing')unavailable++;else failed++;
+     } else {await historyIssue(row.user_id,account,row.conversation_id,'upstream_missing');unavailable++;}
     } else failed++;
    }
   }
   if((data??[]).length<100)break;
  }
  return {account,captured,alreadySaved,unavailable,failed};
+}
+
+/** Test a fresh login for backup recovery before the vault or writer launches change. */
+export async function backupChatGptSessionChange(account:ChatGptProviderAccount,existing:string,replacement?:string) {
+ let result=await backupChatGptAccount(account,existing);
+ if(result.failed && replacement) {
+  result=await backupChatGptAccount(account,replacement,false,{preserveMissingLedger:true});
+ }
+ return result;
 }

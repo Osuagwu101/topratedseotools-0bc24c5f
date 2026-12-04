@@ -68,14 +68,14 @@ export const adminListChatGptAccounts=createServerFn({method:"GET"}).middleware(
  if(error)throw Error("Could not check account permissions.");
  return {can_manage:!!data,accounts:await Promise.all(["account_1","account_2"].map(key=>accountMetadata(admin,key)))};
 });
-async function backupBeforeChatGptSessionChange(admin:any,account:string) {
+async function backupBeforeChatGptSessionChange(admin:any,account:string,replacement?:string) {
  if(process.env.CHATGPT_DURABLE_HISTORY!=='1')return;
  const {data:old,error}=await admin.from('chatgpt_provider_accounts').select('status,encrypted_payload').eq('account_key',account).maybeSingle();
  if(error)throw Error('Could not check the existing ChatGPT account.');
  if(old?.status==='stored' && old.encrypted_payload) {
-  const {backupChatGptAccount}=await import('./chatgpt-history-backup.server');
-  const result=await backupChatGptAccount(account as 'account_1'|'account_2',old.encrypted_payload);
-  if(result.failed)throw Error('Account unchanged: some chats could not be backed up. Refresh the existing session and retry.');
+  const {backupChatGptSessionChange}=await import('./chatgpt-history-backup.server');
+  const result=await backupChatGptSessionChange(account as 'account_1'|'account_2',old.encrypted_payload,replacement);
+  if(result.failed)throw Error('Account unchanged: some chats or files could not be backed up. Paste a fresh session from the same ChatGPT account and retry. Saved history has been kept.');
  }
 }
 export const adminSaveChatGptSession=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
@@ -83,7 +83,7 @@ export const adminSaveChatGptSession=createServerFn({method:"POST"}).middleware(
  .handler(async({data,context})=>{
  const admin=await assertSuperAdmin(context),now=new Date().toISOString();
  const encrypted=encryptChatGptSession(normaliseChatGptSession(data.session_data));
- await backupBeforeChatGptSessionChange(admin,data.account_key);
+ await backupBeforeChatGptSessionChange(admin,data.account_key,encrypted);
  const payload={encrypted_payload:encrypted,status:"stored",updated_by:context.userId,updated_at:now};
  const result=data.account_key==="account_1"
  ?await admin.from("tool_authorized_sessions").upsert({...payload,tool_slug:TOOL_SLUG,session_format:CHATGPT_SESSION_FORMAT},{onConflict:"tool_slug"})
