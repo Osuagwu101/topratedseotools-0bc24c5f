@@ -263,7 +263,7 @@ assert(
 );
 
 assert(
-  workspace.includes("summary.available_credits < 1") &&
+  workspace.includes("summary.available_credits < selectedFiles.length") &&
     workspace.includes("This check will use 1 credit after Originality Reports accepts the document"),
   "workspace blocks no-credit submissions and explains the one-credit acceptance rule above the action button",
 );
