@@ -35,6 +35,9 @@ mock.module('../src/integrations/supabase/client.server',()=>({supabaseAdmin:dat
 const {handleChatGPTProxyRequest:handle,hashChatGPTProxyToken}=await import('../src/lib/chatgpt-proxy.server');
 const {savedThread,saveSnapshot,savedHistoryItems,claimHistoryResume,threadForAlias,createHistoryResume,finishHistoryResume}=await import('../src/lib/chatgpt-history.server');
 sessions.forEach((s,i)=>s.token_hash=hashChatGPTProxyToken(String(i+1).repeat(43)));
+const expiredLogins=new Set<string>();
+const snapshotIdentities=new Map<string,string>();
+const snapshotErrors=new Map<string,number>();
 let offline=false;const snapshots=new Map<string,any>();let nextId=chatA;const upstreamBodies:any[]=[];
 function snapshot(id:string,prompt:string,answer:string) {const root=randomUUID(),u=randomUUID(),a=randomUUID();return {id,conversation_id:id,title:prompt,create_time:1,update_time:Date.now()/1000,current_node:a,mapping:{[root]:{id:root,parent:null,children:[u],message:null},[u]:{id:u,parent:root,children:[a],message:{id:u,author:{role:'user'},content:{content_type:'text',parts:[prompt]}}},[a]:{id:a,parent:u,children:[],message:{id:a,author:{role:'assistant'},content:{content_type:'text',parts:[answer]}}}}};}
 const sandboxLinks=new Map<string,string>();
@@ -42,7 +45,7 @@ const providerFiles=new Map<string,Uint8Array>(),signedUploads=new Map<string,st
 const realFetch=globalThis.fetch;
 globalThis.fetch=(async(input:any,init:any)=>{
  const url=new URL(String(input));const h=new Headers(init?.headers);const identity=(h.get('cookie')??'').includes('official-three')?'official-three':(h.get('cookie')??'').includes('official-two')?'official-two':'official-one';
- if(url.pathname==='/api/auth/session'&&offline)return new Response('',{status:401});
+ if(url.pathname==='/api/auth/session'&&(offline||[...expiredLogins].some(login=>(h.get('cookie')??'').includes(login))))return new Response('',{status:401});
  if(url.pathname==='/api/auth/session')return Response.json({accessToken:'token-'+identity,user:{id:identity}});
  if(url.hostname==='uploads.blob.core.windows.net') {
   assert(!h.has('cookie')&&!h.has('authorization'),'Storage URL must never receive provider credentials');
@@ -74,7 +77,12 @@ globalThis.fetch=(async(input:any,init:any)=>{
   snapshots.set(id,snap);
   return new Response('data: '+JSON.stringify({conversation_id:id,message:{content:{parts:['Answer']}}})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
  }
- if(url.pathname.startsWith('/backend-api/conversation/'))return snapshots.has(url.pathname.split('/').at(-1)!)?Response.json(snapshots.get(url.pathname.split('/').at(-1)!)):new Response('',{status:404});
+ if(url.pathname.startsWith('/backend-api/conversation/')) {
+  const id=url.pathname.split('/').at(-1)!;
+  if(snapshotErrors.has(id))return new Response('',{status:snapshotErrors.get(id)});
+  if(snapshotIdentities.has(id)&&snapshotIdentities.get(id)!==identity)return new Response('',{status:404});
+  return snapshots.has(id)?Response.json(snapshots.get(id)):new Response('',{status:404});
+ }
  if(url.pathname==='/backend-api/conversations')return Response.json({items:[],total:0});
  return new Response('<html><head></head><body>ChatGPT</body></html>',{headers:{'Content-Type':'text/html'}});
 }) as typeof fetch;
@@ -146,6 +154,36 @@ try {
  assert(tables.chatgpt_history_backup_issues.some(x=>x.conversation_id===missing&&x.status==='upstream_missing'));
  // An expired old login can still be replaced when every transcript is already accounted for.
  offline=true;const offlinePayload=vault('official-two');const offlineReport=await backupChatGptAccount('account_1',offlinePayload);assert.equal(offlineReport.failed,0);offline=false;
+ // Recovery uses the pasted login before changing either stored account or its launches.
+ const {backupChatGptSessionChange}=await import('../src/lib/chatgpt-history-backup.server');
+ const recoveryChat=randomUUID(),expiredLogin='expired-before-replacement';expiredLogins.add(expiredLogin);
+ snapshots.set(recoveryChat,snapshot(recoveryChat,'Recover my unsaved conversation','Private answer'));
+ snapshotIdentities.set(recoveryChat,'official-two');
+ tables.chatgpt_conversation_owners.push({conversation_id:recoveryChat,provider_account_key:'account_2',user_id:userA});
+ const accountState=JSON.stringify(tables.chatgpt_provider_accounts),launchState=JSON.stringify(sessions);
+ const noReplacement=await backupChatGptSessionChange('account_2',vault(expiredLogin));
+ assert.equal(noReplacement.failed,1,'Revoke cannot bypass unsaved chats after the login expires');
+ const wrongReplacement=await backupChatGptSessionChange('account_2',vault(expiredLogin),vault('official-three'));
+ assert.equal(wrongReplacement.failed,1,'A different account cannot make a missing unsaved chat safe');
+ assert(!tables.chatgpt_history_backup_issues.some(r=>r.conversation_id===recoveryChat),'Recovery 404 must not create a false upstream-missing record');
+ assert.equal(await threadForAlias(userA,recoveryChat),null);
+ snapshotErrors.set(recoveryChat,503);
+ const transientReplacement=await backupChatGptSessionChange('account_2',vault(expiredLogin),vault('official-two'));
+ assert.equal(transientReplacement.failed,1,'Transient provider failures still block replacement');
+ snapshotErrors.delete(recoveryChat);
+ const recovered=await backupChatGptSessionChange('account_2',vault(expiredLogin),vault('official-two'));
+ assert.equal(recovered.failed,0);assert.equal(recovered.captured,1);
+ const recoveredThread=await threadForAlias(userA,recoveryChat);assert(recoveredThread);
+ assert(historyMessages(recoveredThread.snapshot).some(m=>m.content.parts.includes('Recover my unsaved conversation')));
+ assert.equal(await threadForAlias(userB,recoveryChat),null);
+ assert.equal(JSON.stringify(tables.chatgpt_provider_accounts),accountState,'Backup recovery must not persist the proposed credentials');
+ assert.equal(JSON.stringify(sessions),launchState,'Backup recovery must not revoke launches before the save guard passes');
+ // A pre-existing explicit missing record remains valid; a replacement cannot invent one.
+ const knownMissing=randomUUID();
+ tables.chatgpt_conversation_owners.push({conversation_id:knownMissing,provider_account_key:'account_2',user_id:userA});
+ tables.chatgpt_history_backup_issues.push({conversation_id:knownMissing,provider_account_key:'account_2',user_id:userA,status:'upstream_missing'});
+ const preservedMissing=await backupChatGptAccount('account_2',vault('official-three'),false,{preserveMissingLedger:true});
+ assert.equal(preservedMissing.failed,0);assert.equal(preservedMissing.unavailable,1);
  // Binary attachments survive expiry and a second same-slot account replacement.
  process.env.CHATGPT_ATTACHMENT_HISTORY='1';
  const {attachmentRows,readAttachment,restoreAttachments,drainAttachmentCaptures,attachmentsAccountedFor,claimOwnedGeneratedFile}=await import('../src/lib/chatgpt-attachments.server');
@@ -219,7 +257,7 @@ try {
  assert(await attachmentsAccountedFor(userA,binaryChat,binaryThread.snapshot));
  const pendingRow=tables.chatgpt_history_attachments.find(r=>r.id===doc.id);pendingRow.status='pending';
  assert(!await attachmentsAccountedFor(userA,binaryChat,binaryThread.snapshot));
- offline=true;const pendingReport=await backupChatGptAccount('account_1',vault('uncached-expired-official'));assert(pendingReport.failed>0,'Expired login must not bypass pending attachment backups');offline=false;pendingRow.status='ready';
+ offline=true;const pendingReport=await backupChatGptAccount('account_1',vault('uncached-expired-official'));assert(pendingReport.failed>0,'Expired login must not bypass pending attachment backups');const pendingRecovery=await backupChatGptSessionChange('account_1',vault('uncached-expired-official'),vault('another-expired-login'));assert(pendingRecovery.failed>0,'A second unusable login cannot bypass pending attachment backups');assert.equal(pendingRow.status,'pending');offline=false;pendingRow.status='ready';
  const newDocument=prompt('Continue with this new document too');(newDocument.messages[0] as any).metadata={attachments:[{id:'file_new_document',name:'new.txt'}]};
  const withNewDocument=continuationBody(newDocument,binaryThread.snapshot,randomUUID(),[{file:{id:'file_restored'},ref:{kind:'file'}}]);
  assert(withNewDocument.messages[0].metadata.attachments.some((a:any)=>a.id==='file_new_document'),'New attachments must be retained alongside restored files');
