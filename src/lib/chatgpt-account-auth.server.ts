@@ -37,3 +37,23 @@ export async function chatGptAccountSession(account:ChatGptProviderAccount,snaps
 }
 
 export async function chatGptAccountAuthorization(account:ChatGptProviderAccount,snapshot:string,headers:Headers){return "Bearer "+(await chatGptAccountSession(account,snapshot,headers)).token;}
+
+/** A web session may still return a token that the conversation API has revoked. */
+export class ChatGptBackendLoginRejectedError extends Error {
+ constructor(){super('ChatGPT rejected this login: its access token has expired or been revoked. Sign out of the official ChatGPT account, sign in again, then save a new session export.');}
+}
+export async function verifyChatGptAccountAccess(account:ChatGptProviderAccount,snapshot:string,headers:Headers) {
+ const session=await chatGptAccountSession(account,snapshot,headers);
+ const clean=new Headers(headers);
+ clean.delete('chatgpt-account-id');
+ clean.set('Authorization','Bearer '+session.token);
+ clean.set('Accept','application/json');
+ clean.set('Origin','https://chatgpt.com');
+ clean.set('Referer','https://chatgpt.com/');
+ const response=await fetch('https://chatgpt.com/backend-api/me',{headers:clean,redirect:'manual',signal:AbortSignal.timeout(20000)});
+ if(response.status===401){await response.body?.cancel();throw new ChatGptBackendLoginRejectedError();}
+ if(!response.ok||!(response.headers.get('content-type')??'').includes('json')){await response.body?.cancel();throw Error('ChatGPT chat access could not be verified. Retry the connection check.');}
+ const data=await response.json();
+ if(data?.error)throw Error('ChatGPT chat access could not be verified. Retry the connection check.');
+ return session;
+}
