@@ -16,11 +16,12 @@ const source=readFileSync(new URL('../src/components/admin/ChatGptAccountsCard.t
 const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 async function mount(reloading=false){
  let active=reloading,status={id:'save-operation',account_key:'account_2',status:'pending',message:'Recovering chat and file backups…'},calls=0;
- const notices=[];
+ const notices=[],checks=[];
  const functions={
   adminListChatGptAccounts:async()=>({can_manage:true,pending_save:active&&status.status==='pending'?status:null,accounts:[1,2].map(i=>({account_key:'account_'+i,status:'stored',verified_at:null,configured:true}))}),
   adminSaveChatGptSession:async()=>{calls++;active=true;return {...status};},
   adminGetChatGptSessionSaveStatus:async()=>({...status}),
+  adminVerifyChatGptAccount:async({data})=>{checks.push(data);return {ok:true,message:data.session_data?"The pasted session can access ChatGPT":"ChatGPT account verified"};},
  };
  const modules={react:React,'@tanstack/react-query':queryModule,'lucide-react':{LoaderCircle:()=>React.createElement('span',{'data-spinner':true})},sonner:{toast:{success:message=>notices.push({kind:'success',message}),error:message=>notices.push({kind:'error',message})}},'@/lib/chatgpt-session.functions':functions,'@/lib/chatgpt-session-save-message':{chatGptSessionSaveMessage}};
  const exports={};new Function('require','exports',compiled)(name=>modules[name]??require(name),exports);
@@ -31,7 +32,7 @@ async function mount(reloading=false){
  const input=()=>document.getElementById('account_2-session');
  const fill=async value=>{await act(async()=>{Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set.call(input(),value);input().dispatchEvent(new window.Event('input',{bubbles:true}));});};
  const button=()=>input().parentElement.querySelector('button');
- return {qc,flush,input,fill,button,notices,get calls(){return calls;},finish:async(next,message)=>{status={...status,status:next,message};await act(async()=>qc.invalidateQueries({queryKey:['admin-chatgpt-session-save']}));await flush();},close:async()=>{await act(async()=>root.unmount());qc.clear();}};
+ return {qc,flush,input,fill,button,notices,checks,get calls(){return calls;},finish:async(next,message)=>{status={...status,status:next,message};await act(async()=>qc.invalidateQueries({queryKey:['admin-chatgpt-session-save']}));await flush();},close:async()=>{await act(async()=>root.unmount());qc.clear();}};
 }
 test('save keeps JSON and spinner until completion, then clears JSON and reports success',async()=>{
  const ui=await mount();try{
@@ -58,6 +59,20 @@ test('a failed backup preserves the pasted JSON and never reports a successful s
   assert(!ui.button().disabled);
   assert.equal(ui.notices.filter(n=>n.kind==='success').length,0);
   assert.equal(ui.notices[0].kind,'error');
+ }finally{await ui.close();}
+});
+test('checking JSON in the form validates that candidate rather than the stored login',async()=>{
+ const ui=await mount();try{
+  await ui.fill('fresh candidate JSON');
+  const check=ui.input().parentElement.querySelectorAll('button')[1];
+  assert.equal(check.textContent,'Check pasted session');
+  await act(async()=>check.click());await ui.flush();
+  assert.deepEqual(ui.checks,[{account_key:'account_2',session_data:'fresh candidate JSON'}]);
+  assert.equal(ui.calls,0,'A check must not save the candidate');
+  assert.equal(ui.input().value,'fresh candidate JSON');
+  assert.match(ui.notices[0].message,/pasted session/);
+  await ui.fill('');await act(async()=>check.click());await ui.flush();
+  assert.deepEqual(ui.checks[1],{account_key:'account_2'},'An empty form still verifies the stored session');
  }finally{await ui.close();}
 });
 test.after(()=>dom.window.close());

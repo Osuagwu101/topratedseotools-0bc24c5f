@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { verifyChatGptAccountAccess, ChatGptBackendLoginRejectedError } from '../src/lib/chatgpt-account-auth.server';
+import { verifyChatGptAccountAccess, ChatGptBackendLoginRejectedError, chatGptAccountIdentity } from '../src/lib/chatgpt-account-auth.server';
 const realFetch=globalThis.fetch;
 let backendStatus=200,backendBody:any={id:'official-user'},contentType='application/json',calls=0,sessionError=false;
 const token='h.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+3600})).toString('base64url')+'.s';
@@ -22,5 +22,6 @@ try{
  backendStatus=200;contentType='text/html';await assert.rejects(check,/chat access could not be verified/);
  contentType='application/json';await assert.rejects(check,/chat access could not be verified/);
  backendBody={id:'official-user'};sessionError=true;const before=calls;await assert.rejects(check,/expired/);assert.equal(calls,before);
+ const identity=await chatGptAccountIdentity(new Headers({Cookie:'old-cookie',Authorization:'Bearer forged','chatgpt-account-id':'untrusted-workspace'}));assert(identity,'First-party identity evidence may survive an expired OAuth token');assert.equal(calls,before,'Reading identity evidence must not authorize backend access');
  console.log('ChatGPT verification: actual chat API probe, revoked token rejection, expired login rejection, challenge/error handling and server-owned authorization passed.');
 }finally{globalThis.fetch=realFetch;}

@@ -68,7 +68,7 @@ export function ChatGptAccountsCard() {
         toast.success("Account session revoked");
         await refreshAccounts();
       } else {
-        const result = await adminVerifyChatGptAccount({ data: { account_key } });
+        const result = await adminVerifyChatGptAccount({ data: { account_key, ...(sessions[account_key]?.trim() ? { session_data: sessions[account_key] } : {}) } });
         toast[result.ok ? "success" : "error"](result.message);
         await refreshAccounts();
       }
@@ -91,7 +91,7 @@ export function ChatGptAccountsCard() {
         {saving ? <p role="status" className="mt-2 flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="h-4 w-4 animate-spin" />{saveStatus.isError ? "Reconnecting to save status. The backup may still be running…" : saveStatus.data?.message ?? "Backing up chats and files…"}</p> : null}
         <div className="mt-3 flex flex-wrap gap-2">
           <button className="rounded border px-3 py-2 text-sm" disabled={!data.can_manage || busy || !sessions[account]?.trim()} onClick={() => action(account, "save")}>{saving ? "Saving…" : "Save / replace"}</button>
-          <button className="rounded border px-3 py-2 text-sm" disabled={!data.can_manage || busy || !a.configured} onClick={() => action(account, "verify")}>Verify connection</button>
+          <button className="rounded border px-3 py-2 text-sm" disabled={!data.can_manage || busy || (!a.configured && !sessions[account]?.trim())} onClick={() => action(account, "verify")}>{sessions[account]?.trim() ? "Check pasted session" : "Verify connection"}</button>
           <button className="rounded border px-3 py-2 text-sm" disabled={!data.can_manage || busy || !a.configured} onClick={() => action(account, "revoke")}>Revoke</button>
         </div>
       </div>;

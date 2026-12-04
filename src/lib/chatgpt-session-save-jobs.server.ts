@@ -48,7 +48,7 @@ export function startChatGptSessionSave(
     if (running.userId === userId && running.fingerprint === fingerprint) return publicStatus(running);
     throw Error("A session save is already running for this account. Wait for it to finish before submitting another session.");
   }
-  const job: SaveJob = { id: randomUUID(), account_key: account, userId, fingerprint, status: "pending", message: "Backing up chats and files…" };
+  const job: SaveJob = { id: randomUUID(), account_key: account, userId, fingerprint, status: "pending", message: "Checking the pasted ChatGPT session…" };
   jobs.set(job.id, job);
   active.set(account, job.id);
   void Promise.resolve().then(async () => {
