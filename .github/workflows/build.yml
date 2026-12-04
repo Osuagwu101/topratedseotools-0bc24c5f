@@ -87,6 +87,11 @@ jobs:
         run: bun tests/chatgpt-isolation.test.ts
       - name: ChatGPT durable history and renewal
         run: bun tests/chatgpt-durable-history.test.ts
+      - name: ChatGPT background session saves
+        run: |
+          bun tests/chatgpt-session-save-jobs.test.ts
+          bun tests/chatgpt-session-save.test.ts
+          node --test tests/chatgpt-session-save-ui.test.mjs
       - name: ChatGPT two-account routing
         run: bun tests/chatgpt-two-accounts.test.ts
       - name: Claude native Admin pilot

@@ -50,9 +50,11 @@ export async function backupChatGptAccount(account:ChatGptProviderAccount,encryp
 }
 
 /** Test a fresh login for backup recovery before the vault or writer launches change. */
-export async function backupChatGptSessionChange(account:ChatGptProviderAccount,existing:string,replacement?:string) {
+export async function backupChatGptSessionChange(account:ChatGptProviderAccount,existing:string,replacement?:string,onProgress?:(message:string)=>void) {
+ onProgress?.("Checking existing chat and file backups…");
  let result=await backupChatGptAccount(account,existing);
  if(result.failed && replacement) {
+  onProgress?.("Recovering chat and file backups with the fresh session…");
   result=await backupChatGptAccount(account,replacement,false,{preserveMissingLedger:true});
  }
  return result;
