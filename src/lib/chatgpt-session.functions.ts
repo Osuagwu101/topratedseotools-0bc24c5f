@@ -45,14 +45,6 @@ async function assertSuperAdmin(ctx: { supabase: any; userId: string }) {
   return admin;
 }
 
-async function setChatGptOneClickEnabled(admin: any, enabled: boolean) {
-  const { error } = await admin
-    .from("tool_settings")
-    .update({ one_click_auth_enabled: enabled })
-    .eq("tool_slug", TOOL_SLUG);
-  if (error) throw new Error(error.message);
-}
-
 const accountInput=z.object({account_key:z.enum(["account_1","account_2"]).default("account_1")});
 async function accountMetadata(admin:any,key:string){
  const {data,error}=await admin.from("chatgpt_provider_accounts").select("account_key,status,updated_at,verified_at").eq("account_key",key).maybeSingle();
@@ -66,7 +58,8 @@ export const adminGetChatGptSessionStatus=createServerFn({method:"GET"}).middlew
 export const adminListChatGptAccounts=createServerFn({method:"GET"}).middleware([requireSupabaseAuth]).handler(async({context})=>{
  const admin=await assertAdmin(context);const {data,error}=await context.supabase.rpc("is_super_admin",{_user_id:context.userId});
  if(error)throw Error("Could not check account permissions.");
- return {can_manage:!!data,accounts:await Promise.all(["account_1","account_2"].map(key=>accountMetadata(admin,key)))};
+ const {pendingChatGptSessionSave}=await import("./chatgpt-session-save-jobs.server");
+ return {pending_save:pendingChatGptSessionSave(context.userId),can_manage:!!data,accounts:await Promise.all(["account_1","account_2"].map(key=>accountMetadata(admin,key)))};
 });
 async function backupBeforeChatGptSessionChange(admin:any,account:string,replacement?:string) {
  if(process.env.CHATGPT_DURABLE_HISTORY!=='1')return;
@@ -81,23 +74,29 @@ async function backupBeforeChatGptSessionChange(admin:any,account:string,replace
 export const adminSaveChatGptSession=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
  .inputValidator(input=>accountInput.extend({session_data:z.string().min(2).max(500000)}).parse(input))
  .handler(async({data,context})=>{
- const admin=await assertSuperAdmin(context),now=new Date().toISOString();
- const encrypted=encryptChatGptSession(normaliseChatGptSession(data.session_data));
- await backupBeforeChatGptSessionChange(admin,data.account_key,encrypted);
- const payload={encrypted_payload:encrypted,status:"stored",updated_by:context.userId,updated_at:now};
- const result=data.account_key==="account_1"
- ?await admin.from("tool_authorized_sessions").upsert({...payload,tool_slug:TOOL_SLUG,session_format:CHATGPT_SESSION_FORMAT},{onConflict:"tool_slug"})
- :await admin.from("chatgpt_provider_accounts").update({...payload,verified_at:null}).eq("account_key",data.account_key);
- if(result.error)throw Error("Could not save ChatGPT account.");
- const {error}=await admin.from("chatgpt_proxy_sessions").update({status:"revoked"}).eq("provider_account_key",data.account_key).in("status",["issued","active"]);
- if(error)throw Error("Session saved; retry to revoke old launches.");
- await setChatGptOneClickEnabled(admin,true);
- await logAdminActivity(context,{action:"chatgpt.provider_session_replace",area:"tools",target_type:"chatgpt_provider_account",target_id:data.account_key,details:"Encrypted session replaced; account launches revoked; secret values not logged."});
- return {ok:true};
+ const admin=await assertSuperAdmin(context);
+ const normalised=normaliseChatGptSession(data.session_data);
+ const encrypted=encryptChatGptSession(normalised);
+ const {startChatGptSessionSave}=await import("./chatgpt-session-save-jobs.server");
+ const {saveChatGptAccountSession}=await import("./chatgpt-session-save.server");
+ return startChatGptSessionSave(context.userId,data.account_key,JSON.stringify(normalised),async progress=>{
+  await saveChatGptAccountSession(admin,data.account_key,encrypted,context.userId,progress);
+  await logAdminActivity(context,{action:"chatgpt.provider_session_replace",area:"tools",target_type:"chatgpt_provider_account",target_id:data.account_key,details:"Encrypted session replaced after backup; account launches revoked; secret values not logged."});
+ });
 });
+export const adminGetChatGptSessionSaveStatus=createServerFn({method:"GET"}).middleware([requireSupabaseAuth])
+ .inputValidator(input=>z.object({operation_id:z.string().uuid()}).parse(input))
+ .handler(async({data,context})=>{
+ await assertSuperAdmin(context);
+ const {chatGptSessionSaveStatus}=await import("./chatgpt-session-save-jobs.server");
+ return chatGptSessionSaveStatus(context.userId,data.operation_id);
+});
+
 export const adminRevokeChatGptSession=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
  .inputValidator(input=>accountInput.parse(input??{})).handler(async({data,context})=>{
  const admin=await assertSuperAdmin(context);
+ const {assertChatGptSessionSaveIdle}=await import("./chatgpt-session-save-jobs.server");
+ assertChatGptSessionSaveIdle(data.account_key);
  await backupBeforeChatGptSessionChange(admin,data.account_key);
  const result=data.account_key==="account_1"
  ?await admin.from("tool_authorized_sessions").update({status:"revoked",updated_at:new Date().toISOString()}).eq("tool_slug",TOOL_SLUG)

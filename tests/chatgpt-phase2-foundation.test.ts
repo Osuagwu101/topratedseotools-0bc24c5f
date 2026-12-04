@@ -46,9 +46,9 @@ assert(
   "admin metadata excludes session payloads and the v2 vault avoids secret logging",
 );
 assert(
-  funcs.includes("setChatGptOneClickEnabled(admin,true)") &&
-    funcs.includes('.eq("provider_account_key",data.account_key)') &&
-    funcs.includes("one_click_auth_enabled: enabled"),
+  funcs.includes("saveChatGptAccountSession(admin,data.account_key") &&
+    readFileSync("src/lib/chatgpt-session-save.server.ts", "utf8").includes("one_click_auth_enabled: true") &&
+    readFileSync("src/lib/chatgpt-session-save.server.ts", "utf8").includes('.eq("provider_account_key", account)'),
   "ChatGPT launch saves enable access and revocation is account-scoped",
 );
 assert(
