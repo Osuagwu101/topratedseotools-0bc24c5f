@@ -1094,6 +1094,19 @@ export async function handleChatGPTProxyRequest(request: Request) {
     try { savedHistory = await threadForAlias(writerId,addressedHistoryId); }
     catch { return unavailable(request); }
   }
+  const savedConversationApiRead = request.method === 'GET' && isChatGptOrigin && /^\/backend-api\/(?:f\/)?conversation\/[0-9a-f-]{36}\/?$/i.test(target.pathname);
+  const savedConversationDocumentRead = request.method === 'GET' && isChatGptOrigin && !!conversationIdFromDocumentPath(target.pathname) && isChatGptDocumentRequest(request);
+  // Saved data is already decrypted and scoped to this authenticated writer above.
+  // An upstream login/network failure must not hide their independently saved work.
+  const savedConversationRead = async (): Promise<Response | null> => {
+    if (!durable || !savedHistory) return null;
+    let response: Response;
+    if (savedConversationApiRead) response = jsonResponse({...savedHistory.snapshot,id:addressedHistoryId,conversation_id:addressedHistoryId},200);
+    else if (savedConversationDocumentRead) response = new Response(historyPage(proxyBase,[],savedHistory,0,attachmentStorageEnabled()?await attachmentRows(writerId,savedHistory.id):[]),{headers:standardHeaders('text/html; charset=utf-8')});
+    else return null;
+    response.headers.set('X-TRST-Saved-Conversation','1');
+    return response;
+  };
   const originalMessages = durable && bodyText ? (()=>{try{return JSON.parse(bodyText).messages;}catch{return undefined;}})() : undefined;
   let continuationThread: string | undefined;
   let resumeToken = durable ? request.headers.get('x-trst-history-resume') : null;
@@ -1231,14 +1244,14 @@ export async function handleChatGPTProxyRequest(request: Request) {
       String(proxySession.id),
       "session_decrypt_failed",
     );
-    return unavailable(request, chatGptReferenceForDiagnostic("session_decrypt_failed"));
+    return await savedConversationRead() ?? unavailable(request, chatGptReferenceForDiagnostic("session_decrypt_failed"));
   }
   if (!isSecondaryHost && !cookieHeader) {
     await recordChatGPTProxyDiagnostic(
       String(proxySession.id),
       "session_cookie_missing",
     );
-    return unavailable(request, chatGptReferenceForDiagnostic("session_cookie_missing"));
+    return await savedConversationRead() ?? unavailable(request, chatGptReferenceForDiagnostic("session_cookie_missing"));
   }
 
   let providerHeaders:Headers;
@@ -1247,7 +1260,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
     if(!isSecondaryHost && request.headers.has("authorization")){
       providerHeaders.set("Authorization",await chatGptAccountAuthorization(account,sessionSnapshot,providerHeaders));
     }
-  }catch{return unavailable(request);}
+  }catch{return await savedConversationRead() ?? unavailable(request);}
   let historyIdentity: string | null = null;
   if(durable && isChatGptOrigin && !isImmutableChatGPTAssetPath(targetOrigin,target.pathname)) {
     try {
@@ -1283,9 +1296,9 @@ export async function handleChatGPTProxyRequest(request: Request) {
       if(error instanceof HistoryContextError) return jsonResponse({detail:error.message},409);
       if(error instanceof ChatGptLoginExpiredError){
         await recordChatGPTProxyDiagnostic(String(proxySession.id),"upstream_401",401);
-        return unavailable(request,"GPT-01");
+        return await savedConversationRead() ?? unavailable(request,"GPT-01");
       }
-      return unavailable(request);
+      return await savedConversationRead() ?? unavailable(request);
     }
   }
   if(durable && attachmentStorageEnabled() && historyIdentity && isChatGptOrigin) {
@@ -1348,7 +1361,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
       String(proxySession.id),
       "upstream_network_error",
     );
-    return unavailable(request, chatGptReferenceForDiagnostic("upstream_network_error"));
+    return await savedConversationRead() ?? unavailable(request, chatGptReferenceForDiagnostic("upstream_network_error"));
   }
 
   try {
@@ -1364,7 +1377,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
         "upstream_401",
         upstream.status,
       );
-      return unavailable(request, "GPT-01");
+      return await savedConversationRead() ?? unavailable(request, "GPT-01");
     }
     if (upstream.status === 403) {
       await recordChatGPTProxyDiagnostic(
@@ -1372,8 +1385,13 @@ export async function handleChatGPTProxyRequest(request: Request) {
         classifyChatGPT403(upstream),
         upstream.status,
       );
-      return unavailable(request, chatGptReferenceForDiagnostic(classifyChatGPT403(upstream)));
+      return await savedConversationRead() ?? unavailable(request, chatGptReferenceForDiagnostic(classifyChatGPT403(upstream)));
     }
+  }
+
+  if (!upstream.ok && (upstream.status === 404 || upstream.status >= 500)) {
+    const savedResponse = await savedConversationRead();
+    if (savedResponse) return savedResponse;
   }
 
   if (isChatGptOrigin && !upstream.ok && request.method !== "GET" && /^\/backend-api\/files(?:\/|$)/.test(target.pathname))
@@ -1435,6 +1453,17 @@ export async function handleChatGPTProxyRequest(request: Request) {
   ]) {
     const value = upstream.headers.get(name);
     if (value) headers.set(name, value);
+  }
+
+  if (durable && savedHistory && savedConversationApiRead && contentType.includes('json')) {
+    const text = await upstream.text();
+    let parsed: any;
+    try { parsed = JSON.parse(text); } catch { /* invalid upstream JSON: use the saved mapping */ }
+    if (!parsed?.mapping || typeof parsed.mapping !== 'object') {
+      const savedResponse = await savedConversationRead();
+      if (savedResponse) return savedResponse;
+    }
+    return new Response(rewriteChatGPTBody(text,contentType,proxyBase,publicOrigin),{status:upstream.status,headers});
   }
 
   if (request.method === "HEAD") {
@@ -1529,6 +1558,10 @@ export async function handleChatGPTProxyRequest(request: Request) {
     }
     if(durable && attachmentStorageEnabled() && historyIdentity && upstream.ok && isChatGptOrigin && request.method==='POST' && /^\/backend-api\/files\/?$/.test(target.pathname)) {
       try{const info=JSON.parse(text),fileId=createdUploadFileId(info);if(!fileId)throw Error('Upload response has no unambiguous provider file ID.');await registerWriterFile(writerId,historyIdentity,fileId);}catch(error){console.error('[chatgpt-files] could not register upload',writerId.slice(0,8),error instanceof Error?error.message.slice(0,160):'error');return unavailable(request);}
+    }
+    if (savedConversationDocumentRead && text.includes('Could not load this ChatGPT conversation')) {
+      const savedResponse = await savedConversationRead();
+      if (savedResponse) return savedResponse;
     }
     let rewritten = rewriteChatGPTBody(text, contentType, proxyBase, publicOrigin);
     if(contentType.includes("text/html") && isChatGptOrigin){

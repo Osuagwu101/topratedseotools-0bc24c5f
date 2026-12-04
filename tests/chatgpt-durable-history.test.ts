@@ -38,6 +38,9 @@ sessions.forEach((s,i)=>s.token_hash=hashChatGPTProxyToken(String(i+1).repeat(43
 const expiredLogins=new Set<string>();
 const snapshotIdentities=new Map<string,string>();
 const snapshotErrors=new Map<string,number>();
+const malformedConversations=new Set<string>();
+const documentErrors=new Map<string,{status:number;body:string}>();
+const networkFailures=new Set<string>();
 let offline=false;const snapshots=new Map<string,any>();let nextId=chatA;const upstreamBodies:any[]=[];
 function snapshot(id:string,prompt:string,answer:string) {const root=randomUUID(),u=randomUUID(),a=randomUUID();return {id,conversation_id:id,title:prompt,create_time:1,update_time:Date.now()/1000,current_node:a,mapping:{[root]:{id:root,parent:null,children:[u],message:null},[u]:{id:u,parent:root,children:[a],message:{id:u,author:{role:'user'},content:{content_type:'text',parts:[prompt]}}},[a]:{id:a,parent:u,children:[],message:{id:a,author:{role:'assistant'},content:{content_type:'text',parts:[answer]}}}}};}
 const sandboxLinks=new Map<string,string>();
@@ -79,10 +82,13 @@ globalThis.fetch=(async(input:any,init:any)=>{
  }
  if(url.pathname.startsWith('/backend-api/conversation/')) {
   const id=url.pathname.split('/').at(-1)!;
+  if(networkFailures.has(id))throw new TypeError('fetch failed');
+  if(malformedConversations.has(id))return Response.json({error:'failed to load conversation'});
   if(snapshotErrors.has(id))return new Response('',{status:snapshotErrors.get(id)});
   if(snapshotIdentities.has(id)&&snapshotIdentities.get(id)!==identity)return new Response('',{status:404});
   return snapshots.has(id)?Response.json(snapshots.get(id)):new Response('',{status:404});
  }
+ if(url.pathname.startsWith('/c/')){const error=documentErrors.get(url.pathname.slice(3));if(error)return new Response(error.body,{status:error.status,headers:{'Content-Type':'text/html'}});}
  if(url.pathname==='/backend-api/conversations')return Response.json({items:[],total:0});
  return new Response('<html><head></head><body>ChatGPT</body></html>',{headers:{'Content-Type':'text/html'}});
 }) as typeof fetch;
@@ -97,6 +103,34 @@ try {
  const own=await handle(req(0,'/__trst/history/'+chatA));assert.equal(own.status,200);assert((await own.text()).includes('Writer A private question'));
  assert.equal((await handle(req(1,'/__trst/history/'+chatA))).status,404);
  assert.equal((await handle(req(1,'/backend-api/conversation/'+chatA))).status,404);
+ // A valid-looking session must not hide a writer's saved chat when native loading fails.
+ const savedBeforeFailures=tables.chatgpt_history_threads.find(row=>row.id===chatA).encrypted_snapshot;
+ for(const status of [401,403,404,500,503]) {
+  snapshotErrors.set(chatA,status);
+  for(const prefix of ['/backend-api','/__codex-api']) {
+   const fallback=await handle(req(0,prefix+'/conversation/'+chatA,undefined,{Accept:'application/json'}));
+   assert.equal(fallback.status,200,'Saved conversation should load after upstream '+status);
+   assert.equal(fallback.headers.get('X-TRST-Saved-Conversation'),'1');
+   const restored=await fallback.json();assert.equal(restored.id,chatA);assert(restored.mapping);
+   assert(JSON.stringify(restored).includes('Writer A private question'));
+  }
+  const forbidden=await handle(req(1,'/backend-api/conversation/'+chatA));assert.equal(forbidden.status,404);
+ }
+ snapshotErrors.delete(chatA);
+ const native=await handle(req(0,'/backend-api/conversation/'+chatA));assert.equal(native.status,200);assert.equal(native.headers.get('X-TRST-Saved-Conversation'),null,'A working native response remains native');
+ malformedConversations.add(chatA);const malformed=await handle(req(0,'/backend-api/conversation/'+chatA));assert.equal(malformed.headers.get('X-TRST-Saved-Conversation'),'1');malformedConversations.delete(chatA);
+ networkFailures.add(chatA);const disconnected=await handle(req(0,'/backend-api/conversation/'+chatA));assert.equal(disconnected.status,200);assert.equal(disconnected.headers.get('X-TRST-Saved-Conversation'),'1');networkFailures.delete(chatA);
+ for(const status of [200,404,503]) {
+  documentErrors.set(chatA,{status,body:'<html><body>Could not load this ChatGPT conversation</body></html>'});
+  const page=await handle(req(0,'/c/'+chatA));assert.equal(page.status,200);assert.equal(page.headers.get('X-TRST-Saved-Conversation'),'1');assert((await page.text()).includes('Writer A private question'));
+ }
+ documentErrors.delete(chatA);
+ const originalAccount=tables.chatgpt_provider_accounts[0].encrypted_payload;
+ tables.chatgpt_provider_accounts[0].encrypted_payload=vault('fresh-uncached-cookie');offline=true;
+ const expiredRead=await handle(req(0,'/backend-api/conversation/'+chatA));assert.equal(expiredRead.status,200);assert.equal(expiredRead.headers.get('X-TRST-Saved-Conversation'),'1');
+ const rejectedWrite=await handle(req(0,'/backend-api/f/conversation',prompt('Must not bypass authentication')));assert.equal(rejectedWrite.status,503,'Saved reads must never authorize writes with an expired login');
+ offline=false;tables.chatgpt_provider_accounts[0].encrypted_payload=originalAccount;
+ assert.equal(tables.chatgpt_history_threads.find(row=>row.id===chatA).encrypted_snapshot,savedBeforeFailures,'Read fallback must not replace saved work with an error payload');
  // Expiry revokes access while retaining both the ciphertext and permanent user ownership.
  const ciphertext=tables.chatgpt_history_threads[0].encrypted_snapshot;
  tables.tool_access_grants[0].expires_at=new Date(Date.now()-1000).toISOString();assert.equal((await handle(req(0,'/__trst/history'))).status,401);assert.equal(tables.chatgpt_history_threads[0].encrypted_snapshot,ciphertext);

@@ -12,6 +12,8 @@ Before Admin replaces or revokes a stored login, a backup pass runs against expl
 
 Session saves run as account-scoped background tasks in the main VPS process. The Admin page polls an owner-restricted status endpoint and rediscovers a running task after refresh; session JSON is not kept in browser storage. Duplicate submissions cannot start a second save for the same account. Only a completed backup permits the credential write and launch revocation. Credential writes compare the starting ciphertext so a delayed request cannot overwrite a newer session. Completed task status expires after ten minutes. A process restart can retire an in-memory task; the UI then asks Admin to check current account status and verify the connection before retrying, rather than claiming success. No pending credentials or background-task tables are added.
 
+Owned conversation reads now fall back to the saved snapshot when native ChatGPT returns an authentication error, missing-chat response, server error, malformed conversation response or failed-load document. This also applies when the saved thread still belongs to the same official account: a revoked provider token does not remove the independent transcript. TopRated subscription, session, device, project and owner checks still run, and writes never use the read fallback. Admin verification now probes the authenticated chat backend in addition to the web-session endpoint; an unexpired token rejected by the backend is not reported as verified.
+
 ## Release procedure
 
 1. Apply `20261117090000_chatgpt_durable_history.sql` from the GitHub release. It creates four isolated tables with RLS enabled, accessible only to the server service role. No balances, existing orders, other tools or source history rows change.

@@ -87,6 +87,8 @@ jobs:
         run: bun tests/chatgpt-isolation.test.ts
       - name: ChatGPT durable history and renewal
         run: bun tests/chatgpt-durable-history.test.ts
+      - name: ChatGPT backend login verification
+        run: bun tests/chatgpt-backend-verification.test.ts
       - name: ChatGPT background session saves
         run: |
           bun tests/chatgpt-session-save-jobs.test.ts
