@@ -1,7 +1,10 @@
 import type { ChatGptProviderAccount } from "./chatgpt-account-policy";
+import { chatGptAccountIdentity, verifyChatGptAccountAccess } from "./chatgpt-account-auth.server";
+import { decryptChatGptSession } from "./chatgpt-session.server";
+import { buildChatGPTCookieHeader } from "./chatgpt-proxy.server";
 import { backupChatGptSessionChange } from "./chatgpt-history-backup.server";
 
-/** No vault write or launch revocation occurs until the full backup succeeds. */
+/** A proven same-account refresh preserves provider data; account changes still require a full backup. */
 export async function saveChatGptAccountSession(
   admin: any,
   account: ChatGptProviderAccount,
@@ -12,7 +15,25 @@ export async function saveChatGptAccountSession(
   const { data: old, error } = await admin.from("chatgpt_provider_accounts")
     .select("status,encrypted_payload").eq("account_key", account).maybeSingle();
   if (error) throw Error("Could not check the existing ChatGPT account.");
-  if (process.env.CHATGPT_DURABLE_HISTORY === "1" && old?.status === "stored" && old.encrypted_payload) {
+  const headersFor = (snapshot: string) => new Headers({
+    Cookie: buildChatGPTCookieHeader(decryptChatGptSession(snapshot), "https://chatgpt.com/api/auth/session"),
+    "User-Agent": "Mozilla/5.0",
+  });
+  progress("Checking the pasted ChatGPT session…");
+  let proposed: Awaited<ReturnType<typeof verifyChatGptAccountAccess>>;
+  try { proposed = await verifyChatGptAccountAccess(account, encrypted, headersFor(encrypted)); }
+  catch (error) { throw Error("Pasted session rejected. " + (error instanceof Error ? error.message : "Could not verify ChatGPT access.")); }
+  if (!proposed.identity) throw Error("Could not identify the official account in the pasted session. The stored session is unchanged.");
+  let sameAccountRefresh = false;
+  if (old?.status === "stored" && old.encrypted_payload) {
+    try {
+      const previousIdentity = await chatGptAccountIdentity(headersFor(old.encrypted_payload));
+      sameAccountRefresh = !!previousIdentity && previousIdentity === proposed.identity;
+    } catch { /* Unknown identity: retain the full archival requirement. */ }
+  }
+  // Cookie refresh cannot disconnect an old provider identity when both identities
+  // are proven equal. Pending file records stay intact and recovery uses the new login.
+  if (!sameAccountRefresh && process.env.CHATGPT_DURABLE_HISTORY === "1" && old?.status === "stored" && old.encrypted_payload) {
     const result = await backupChatGptSessionChange(account, old.encrypted_payload, encrypted, progress);
     if (result.failed) throw Error("Account unchanged: some chats or files could not be backed up. Paste a fresh session from the same ChatGPT account and retry. Saved history has been kept.");
   }
@@ -37,4 +58,5 @@ export async function saveChatGptAccountSession(
   if (revoked.error) throw Error("Session saved; retry to revoke old launches.");
   const enabled = await admin.from("tool_settings").update({ one_click_auth_enabled: true }).eq("tool_slug", "chatgpt");
   if (enabled.error) throw Error("Session saved; could not enable account access. Refresh account status before retrying.");
+  return { sameAccountRefresh };
 }

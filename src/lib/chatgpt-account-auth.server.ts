@@ -57,3 +57,14 @@ export async function verifyChatGptAccountAccess(account:ChatGptProviderAccount,
  if(data?.error)throw Error('ChatGPT chat access could not be verified. Retry the connection check.');
  return session;
 }
+
+/** Identity evidence only: an expired OAuth token must never authorize chat requests.
+ * The first-party web session can still identify its owner while its OAuth token is revoked.
+ */
+export async function chatGptAccountIdentity(headers:Headers):Promise<string|null> {
+ const clean=new Headers(headers);clean.delete('authorization');clean.delete('chatgpt-account-id');clean.set('Accept','application/json');
+ const response=await fetch('https://chatgpt.com/api/auth/session',{headers:clean,redirect:'manual',signal:AbortSignal.timeout(20000)});
+ if(!response.ok||!(response.headers.get('content-type')??'').includes('json')){await response.body?.cancel();return null;}
+ const data=await response.json();
+ return typeof data?.user?.id==='string'&&data.user.id?createHash('sha256').update('chatgpt-user:'+data.user.id).digest('hex'):null;
+}

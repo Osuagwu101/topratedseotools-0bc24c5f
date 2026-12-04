@@ -80,8 +80,14 @@ export const adminSaveChatGptSession=createServerFn({method:"POST"}).middleware(
  const {startChatGptSessionSave}=await import("./chatgpt-session-save-jobs.server");
  const {saveChatGptAccountSession}=await import("./chatgpt-session-save.server");
  return startChatGptSessionSave(context.userId,data.account_key,JSON.stringify(normalised),async progress=>{
-  await saveChatGptAccountSession(admin,data.account_key,encrypted,context.userId,progress);
-  await logAdminActivity(context,{action:"chatgpt.provider_session_replace",area:"tools",target_type:"chatgpt_provider_account",target_id:data.account_key,details:"Encrypted session replaced after backup; account launches revoked; secret values not logged."});
+  const result=await saveChatGptAccountSession(admin,data.account_key,encrypted,context.userId,progress);
+  await logAdminActivity(context,{action:"chatgpt.provider_session_replace",area:"tools",target_type:"chatgpt_provider_account",target_id:data.account_key,details:result.sameAccountRefresh?"Backend-validated same-account session refreshed; saved history and attachment records retained.":"Encrypted session replaced after backup; account launches revoked; secret values not logged."});
+  if(result.sameAccountRefresh && process.env.CHATGPT_DURABLE_HISTORY==='1') {
+   const {backupChatGptAccount}=await import('./chatgpt-history-backup.server');
+   void backupChatGptAccount(data.account_key,encrypted,false,{preserveMissingLedger:true})
+    .then(report=>logAdminActivity(context,{action:'chatgpt.provider_history_recovery',area:'tools',target_type:'chatgpt_provider_account',target_id:data.account_key,success:report.failed===0,details:`Post-refresh recovery: ${report.captured} captured, ${report.alreadySaved} already saved, ${report.failed} pending. Existing records retained.`}))
+    .catch(()=>logAdminActivity(context,{action:'chatgpt.provider_history_recovery',area:'tools',target_type:'chatgpt_provider_account',target_id:data.account_key,success:false,details:'Post-refresh history/file recovery remains pending; existing records retained.'}));
+  }
  });
 });
 export const adminGetChatGptSessionSaveStatus=createServerFn({method:"GET"}).middleware([requireSupabaseAuth])
@@ -108,21 +114,24 @@ export const adminRevokeChatGptSession=createServerFn({method:"POST"}).middlewar
  return {ok:true};
 });
 export const adminVerifyChatGptAccount=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
- .inputValidator(input=>accountInput.parse(input)).handler(async({data,context})=>{
+ .inputValidator(input=>accountInput.extend({session_data:z.string().min(2).max(500000).optional()}).parse(input)).handler(async({data,context})=>{
  const admin=await assertSuperAdmin(context);
  const {data:row,error}=await admin.from("chatgpt_provider_accounts").select("encrypted_payload,status").eq("account_key",data.account_key).maybeSingle();
- if(error||row?.status!=="stored"||!row.encrypted_payload)throw Error("Save this account's session first.");
+ const preview=!!data.session_data?.trim();
+ if(!preview && (error||row?.status!=="stored"||!row.encrypted_payload))throw Error("Save this account's session first.");
+ const snapshot=preview?encryptChatGptSession(normaliseChatGptSession(data.session_data!)):row.encrypted_payload;
  const {decryptChatGptSession}=await import("./chatgpt-session.server");
  const {buildChatGPTCookieHeader}=await import("./chatgpt-proxy.server");
  const {verifyChatGptAccountAccess,ChatGptBackendLoginRejectedError}=await import("./chatgpt-account-auth.server");
- const cookie=buildChatGPTCookieHeader(decryptChatGptSession(row.encrypted_payload),"https://chatgpt.com/api/auth/session");
- try{await verifyChatGptAccountAccess(data.account_key,row.encrypted_payload,new Headers({Cookie:cookie}));}
+ const cookie=buildChatGPTCookieHeader(decryptChatGptSession(snapshot),"https://chatgpt.com/api/auth/session");
+ try{await verifyChatGptAccountAccess(data.account_key,snapshot,new Headers({Cookie:cookie,"User-Agent":"Mozilla/5.0"}));}
  catch(error){
  if(error instanceof ChatGptBackendLoginRejectedError){
-  await admin.from("chatgpt_provider_accounts").update({verified_at:null}).eq("account_key",data.account_key).eq("encrypted_payload",row.encrypted_payload);
-  return {ok:false,message:error.message};
+  if(!preview)await admin.from("chatgpt_provider_accounts").update({verified_at:null}).eq("account_key",data.account_key).eq("encrypted_payload",row.encrypted_payload);
+  return {ok:false,message:(preview?"Pasted session rejected. ":"Stored session rejected. ")+error.message};
  }
  return {ok:false,message:error instanceof Error&&/expired/i.test(error.message)?"This ChatGPT login has expired (ChatGPT can no longer renew it). Sign in to ChatGPT again, then save the fresh session here.":"This ChatGPT account could not be verified. Refresh its session and retry."};}
+ if(preview)return {ok:true,message:"The pasted session can access ChatGPT. Click Save / replace to connect it; the stored session has not changed."};
  const saved=await admin.from("chatgpt_provider_accounts").update({verified_at:new Date().toISOString()}).eq("account_key",data.account_key).eq("encrypted_payload",row.encrypted_payload).select("account_key").maybeSingle();
  if(saved.error||!saved.data)throw Error("Session changed during verification. Verify again.");
  await logAdminActivity(context,{action:"chatgpt.provider_session_verify",area:"tools",target_type:"chatgpt_provider_account",target_id:data.account_key,details:"Upstream authentication verified."});
