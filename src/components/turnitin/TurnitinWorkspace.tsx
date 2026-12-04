@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { TurnitinDownloadSlots, MAX_TURNITIN_BATCH_FILES } from "@/lib/turnitin-transfers";
 import { downloadTurnitinFile } from "@/lib/turnitin-file-download";
 import { trackPurchase } from "@/lib/marketing/track";
 import { buildEventId } from "@/lib/marketing/config";
@@ -150,10 +151,14 @@ const TURNITIN_VIEW_PATH: Record<Exclude<TurnitinWorkspaceView, "all">, string> 
 export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit, onSubmitSuccess, compactSubmit = false, submitButtonRef, onSubmitStateChange }: Props) {
   const qc = useQueryClient();
   const [quantity, setQuantity] = useState(1);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const selectedFile = selectedFiles[0] ?? null;
+  const [fileWords, setFileWords] = useState<Map<File, number | null>>(new Map());
+  const [fileProgress, setFileProgress] = useState<Map<File, string>>(new Map());
+  const submissionPending = useRef(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [wordCount, setWordCount] = useState<{ status: "idle" | "counting" | "done" | "unavailable"; words: number | null }>({ status: "idle", words: null });
-  const wordCountPromise = useRef<Promise<number | null> | null>(null);
+  const wordCountPromise = useRef<Promise<Map<File, number | null>> | null>(null);
   const [overLimitConfirmOpen, setOverLimitConfirmOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -169,7 +174,8 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   const [excludeSmallMatches, setExcludeSmallMatches] = useState(false);
   const [smallMatchMode, setSmallMatchMode] = useState<"words" | "percent">("words");
   const [smallMatchThreshold, setSmallMatchThreshold] = useState(8);
-  const [downloadingReport, setDownloadingReport] = useState<string | null>(null);
+  const downloadSlots = useRef(new TurnitinDownloadSlots());
+  const [downloadingReport, setDownloadingReport] = useState<ReadonlySet<string>>(new Set());
   const [downloadingOriginal, setDownloadingOriginal] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -245,7 +251,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   const overFileWordLimit = wordCount.status === "done" && (wordCount.words ?? 0) > MAX_WORDS_PER_FILE;
   const canSubmitNow = !!selectedFile && !overFileWordLimit && !!workspace.data?.foundationReady &&
     (workspace.data.account.billing_mode === "postpaid" ||
-      workspace.data.summary.available_credits > 0) && !cannotSubmitForBilling && !submitting;
+      workspace.data.summary.available_credits >= selectedFiles.length) && !cannotSubmitForBilling && !submitting;
   useEffect(() => {
     onSubmitStateChange?.(canSubmitNow, submitting, billingPaymentRequired);
   }, [canSubmitNow, submitting, billingPaymentRequired, onSubmitStateChange]);
@@ -544,42 +550,62 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
     if (history.data && page >= pageCount) setPage(pageCount - 1);
   }, [history.data, page, pageCount]);
 
-  const onFile = (file: File | null) => {
+  const onFiles = (files: File[]) => {
+    if (submissionPending.current) return;
     if (cannotSubmitForBilling) {
-      setSelectedFile(null);
       setFileError(billingPaymentRequired
         ? "Payment is required before another document can be selected."
         : "Please wait until your billing access is available.");
       return;
     }
-    if (!file) return;
-    const error = validateFile(file);
-    setFileError(error);
-    if (error) {
-      setSelectedFile(null);
+    if (!files.length) return;
+    if (files.length > MAX_TURNITIN_BATCH_FILES) {
+      setFileError("Choose up to 5 files at once.");
+      if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
-    setSelectedFile(file);
-    setReportTitle(file.name);
-    startWordCount(file);
+    for (const file of files) {
+      const error = validateFile(file);
+      if (error) {
+        setFileError(`${file.name}: ${error}`);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+        return;
+      }
+    }
+    setFileError(null);
+    setSubmitError(null);
+    setSubmitMessage(null);
+    setSelectedFiles(files);
+    setFileProgress(new Map());
+    setReportTitle(files.length === 1 ? files[0].name : "");
+    startWordCount(files);
   };
 
-  // Count words in the browser so we can warn before upload when a document
-  // is over the 30,000-word AI-detection limit. Never blocks submission.
-  const startWordCount = (file: File) => {
+  // Count each document separately; limits apply per file, never to the batch total.
+  const startWordCount = (files: File[]) => {
     setWordCount({ status: "counting", words: null });
-    const pending = countDocumentWords(file)
-      .then((result) => result?.words ?? null)
-      .catch(() => null);
+    setFileWords(new Map());
+    const pending = (async () => {
+      const counts = new Map<File, number | null>();
+      for (const file of files) {
+        const result = await countDocumentWords(file).catch(() => null);
+        counts.set(file, result?.words ?? null);
+      }
+      return counts;
+    })();
     wordCountPromise.current = pending;
-    void pending.then((words) => {
-      if (wordCountPromise.current !== pending) return; // a different file was chosen since
-      setWordCount(words == null ? { status: "unavailable", words: null } : { status: "done", words });
+    void pending.then((counts) => {
+      if (wordCountPromise.current !== pending) return;
+      setFileWords(counts);
+      const known = [...counts.values()].filter((words): words is number => words != null);
+      setWordCount(known.length ? { status: "done", words: Math.max(...known) } : { status: "unavailable", words: null });
     });
   };
 
   const removeFile = () => {
-    setSelectedFile(null);
+    setSelectedFiles([]);
+    setFileWords(new Map());
+    setFileProgress(new Map());
     wordCountPromise.current = null;
     setWordCount({ status: "idle", words: null });
     setOverLimitConfirmOpen(false);
@@ -590,7 +616,11 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
 
   const downloadReport = async (report: TurnitinReportRow) => {
     setDownloadError(null);
-    setDownloadingReport(report.id);
+    if (!downloadSlots.current.acquire(report.id, report.report_type)) {
+      if (!downloadSlots.current.has(report.id)) setDownloadError(`Up to 5 ${report.report_type === "ai" ? "AI" : "Similarity"} reports can download at once. Wait for one to finish.`);
+      return;
+    }
+    setDownloadingReport(downloadSlots.current.snapshot());
     try {
       const result = await getMyTurnitinReportDownload({
         data: { reportId: report.id },
@@ -602,7 +632,8 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
         error instanceof Error ? error.message : "Could not download this report.",
       );
     } finally {
-      setDownloadingReport(null);
+      downloadSlots.current.release(report.id);
+      setDownloadingReport(downloadSlots.current.snapshot());
     }
   };
 
@@ -635,7 +666,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
     }
   };
 
-  const runCheck = async (confirmedOverLimit = false) => {
+  const executeChecks = async (confirmedOverLimit = false) => {
     if (cannotSubmitForBilling) {
       setSubmitError(billingPaymentRequired
         ? "Payment required: your postpaid billing limit has been reached. Pay your outstanding balance to submit another file."
@@ -648,7 +679,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
       setSubmitError("Choose a PDF, DOC or DOCX file first.");
       return;
     }
-    const validation = validateFile(selectedFile);
+    const validation = selectedFiles.map(validateFile).find(Boolean);
     if (validation) {
       setSubmitError(validation);
       return;
@@ -660,20 +691,20 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
       setSubmitError("The Turnitin workspace is not ready in this environment.");
       return;
     }
-    if (!summary || (!isPostpaid && summary.available_credits < 1)) {
-      setSubmitError("You need at least one available Turnitin check credit.");
+    if (!summary || (!isPostpaid && summary.available_credits < selectedFiles.length)) {
+      setSubmitError(`You need ${selectedFiles.length} available Turnitin check credit${selectedFiles.length === 1 ? "" : "s"} for these files.`);
       return;
     }
 
     if (!confirmedOverLimit) {
       let words = wordCount.words;
       if (wordCount.status === "counting" && wordCountPromise.current) {
-        setSubmitting(true);
-        words = await Promise.race([
+        const counts = await Promise.race([
           wordCountPromise.current,
           new Promise<null>((resolve) => setTimeout(() => resolve(null), 20_000)),
         ]);
-        setSubmitting(false);
+        const known = counts ? [...counts.values()].filter((count): count is number => count != null) : [];
+        words = known.length ? Math.max(...known) : null;
       }
       if (words != null && words > MAX_WORDS_PER_FILE) {
         setSubmitError(
@@ -688,74 +719,102 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
     }
     setOverLimitConfirmOpen(false);
 
-    setSubmitting(true);
     setSubmitError(null);
     setSubmitMessage(null);
-    let intent: Awaited<ReturnType<typeof createTurnitinUploadIntent>> | null = null;
-    let sourceUploaded = false;
+    let accepted = 0;
+    const errors: string[] = [];
+    const handled = new Set<File>();
+    for (const selectedFile of selectedFiles) {
+      setFileProgress((current) => new Map(current).set(selectedFile, "Submitting…"));
+      let intent: Awaited<ReturnType<typeof createTurnitinUploadIntent>> | null = null;
+      let sourceUploaded = false;
 
-    try {
-      intent = await createTurnitinUploadIntent({
-        data: {
-          filename: selectedFile.name,
-          mimeType: mimeForFile(selectedFile),
-          sizeBytes: selectedFile.size,
-          options: {
-            excludeBibliography,
-            excludeQuotes,
-            excludeCitations,
-            excludeSmallMatches,
-            smallMatchMode,
-            smallMatchThreshold: excludeSmallMatches ? smallMatchThreshold : null,
-            reportView,
-            reportTitle: reportTitle.trim() || selectedFile.name,
-            authorFirstName: authorFirstName.trim() || null,
-            authorLastName: authorLastName.trim() || null,
-            reportFormat: null,
+      try {
+        intent = await createTurnitinUploadIntent({
+          data: {
+            filename: selectedFile.name,
+            mimeType: mimeForFile(selectedFile),
+            sizeBytes: selectedFile.size,
+            options: {
+              excludeBibliography,
+              excludeQuotes,
+              excludeCitations,
+              excludeSmallMatches,
+              smallMatchMode,
+              smallMatchThreshold: excludeSmallMatches ? smallMatchThreshold : null,
+              reportView,
+              reportTitle: selectedFiles.length === 1 ? (reportTitle.trim() || selectedFile.name) : selectedFile.name,
+              authorFirstName: authorFirstName.trim() || null,
+              authorLastName: authorLastName.trim() || null,
+              reportFormat: null,
+            },
           },
-        },
-      });
-
-      const { error: uploadError } = await supabase.storage
-        .from(intent.bucket)
-        .uploadToSignedUrl(intent.path, intent.token, selectedFile, {
-          contentType: mimeForFile(selectedFile),
         });
 
-      if (uploadError) {
-        throw new Error(`Private document upload failed: ${uploadError.message}`);
-      }
-      sourceUploaded = true;
-
-      await submitTurnitinJob({ data: { jobId: intent.jobId } });
-      setSubmitMessage(
-        "Document accepted. Processing continues automatically; you can remain on this page.",
-      );
-      removeFile();
-      await qc.invalidateQueries({ queryKey: ["turnitin-workspace"] });
-      onSubmitSuccess?.();
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Could not submit this Turnitin check.";
-      setSubmitError(message);
-
-      // Only cancel/release when the file never reached our private storage.
-      // Once source upload succeeded, the server decides whether failure is
-      // explicit (release) or ambiguous (keep reservation + same upload_token).
-      if (intent && !sourceUploaded) {
-        try {
-          await cancelTurnitinUpload({
-            data: {
-              jobId: intent.jobId,
-              reason: "Private source upload failed before upstream submission.",
-            },
+        const { error: uploadError } = await supabase.storage
+          .from(intent.bucket)
+          .uploadToSignedUrl(intent.path, intent.token, selectedFile, {
+            contentType: mimeForFile(selectedFile),
           });
-        } catch {
-          /* server-side cleanup is best effort */
+
+        if (uploadError) {
+          throw new Error(`Private document upload failed: ${uploadError.message}`);
+        }
+        sourceUploaded = true;
+
+        await submitTurnitinJob({ data: { jobId: intent.jobId } });
+        accepted++;
+        handled.add(selectedFile);
+        setFileProgress((current) => new Map(current).set(selectedFile, "Accepted"));
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Could not submit this Turnitin check.";
+        errors.push(`${selectedFile.name}: ${message}`);
+        setFileProgress((current) => new Map(current).set(selectedFile, "Failed — " + message));
+        // Uploaded files must be retried using their existing history job, not a new reservation.
+        if (sourceUploaded) handled.add(selectedFile);
+
+        // Only cancel/release when the file never reached our private storage.
+        // Once source upload succeeded, the server decides whether failure is
+        // explicit (release) or ambiguous (keep reservation + same upload_token).
+        if (intent && !sourceUploaded) {
+          try {
+            await cancelTurnitinUpload({
+              data: {
+                jobId: intent.jobId,
+                reason: "Private source upload failed before upstream submission.",
+              },
+            });
+          } catch {
+            /* server-side cleanup is best effort */
+          }
         }
       }
-      await qc.invalidateQueries({ queryKey: ["turnitin-workspace"] });
+    }
+    await qc.invalidateQueries({ queryKey: ["turnitin-workspace"] });
+    const remaining = selectedFiles.filter((file) => !handled.has(file));
+    if (!errors.length) {
+      removeFile();
+    } else {
+      setSelectedFiles(remaining);
+      if (remaining.length) startWordCount(remaining);
+      else { wordCountPromise.current = null; setWordCount({ status: "idle", words: null }); }
+      setSubmitError(errors.join(" ") + " Review check history before retrying any uploaded document.");
+    }
+    if (accepted) setSubmitMessage(`${accepted} document${accepted === 1 ? "" : "s"} accepted. Processing continues automatically; you can remain on this page.`);
+    if (!errors.length) onSubmitSuccess?.();
+  };
+
+  const runCheck = async (confirmedOverLimit = false) => {
+    if (submissionPending.current) return;
+    submissionPending.current = true;
+    setSubmitting(true);
+    try {
+      await executeChecks(confirmedOverLimit);
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : "Could not submit these checks. Review check history before retrying.");
     } finally {
+      submissionPending.current = false;
       setSubmitting(false);
     }
   };
@@ -1274,63 +1333,74 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
             <div>
               <h2 className="text-lg font-semibold">Upload document</h2>
               <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                PDF, DOC or DOCX · file must be under 100 MB · one accepted document uses one credit.
+                Up to 5 files · PDF, DOC or DOCX · file must be under 100 MB · one accepted document uses one credit.
               </p>
             </div>
           </div>
 
           <input
             ref={fileInputRef}
-            disabled={cannotSubmitForBilling}
+            disabled={cannotSubmitForBilling || submitting}
+            multiple
             type="file"
             accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             className="hidden"
-            onChange={(e) => onFile(e.target.files?.[0] ?? null)}
+            onChange={(e) => onFiles(Array.from(e.target.files ?? []))}
           />
 
           {selectedFile ? (
-            <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border bg-muted/20 p-4">
-              <div className="flex min-w-0 items-center gap-3">
-                <FileText className="h-5 w-5 shrink-0 text-primary" />
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-medium">{cleanName(selectedFile)}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {(selectedFile.size / 1024 / 1024).toFixed(2)} MB
-                    {wordCount.status === "counting"
-                      ? " · counting words…"
-                      : wordCount.status === "done" && wordCount.words != null
-                        ? ` · about ${wordCount.words.toLocaleString()} words`
-                        : wordCount.status === "unavailable"
-                          ? " · word count unavailable for this file"
-                          : ""}
+            <div>
+              {selectedFiles.map((file, index) => (
+              <div key={index} className="mt-5 flex items-center justify-between gap-3 rounded-xl border bg-muted/20 p-4">
+                <div className="flex min-w-0 items-center gap-3">
+                  <FileText className="h-5 w-5 shrink-0 text-primary" />
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-medium">{cleanName(file)}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {(file.size / 1024 / 1024).toFixed(2)} MB
+                      {wordCount.status === "counting"
+                        ? " · counting words…"
+                        : fileWords.get(file) != null
+                          ? ` · about ${fileWords.get(file)!.toLocaleString()} words`
+                          : wordCount.status === "unavailable"
+                            ? " · word count unavailable for this file"
+                            : ""}
+                    </div>
+                    {fileProgress.get(file) ? <div role="status" className="text-xs text-muted-foreground">{fileProgress.get(file)}</div> : null}
                   </div>
                 </div>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    const remaining = selectedFiles.filter((_, i) => i !== index);
+                    if (!remaining.length) removeFile();
+                    else { setSelectedFiles(remaining); startWordCount(remaining); }
+                  }}
+                  className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  aria-label={"Remove " + file.name}
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={removeFile}
-                className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                aria-label="Remove selected file"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              ))}
             </div>
           ) : (
             <button
               type="button"
-              disabled={cannotSubmitForBilling}
+              disabled={cannotSubmitForBilling || submitting}
               onClick={() => { if (!cannotSubmitForBilling) fileInputRef.current?.click(); }}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
-                if (!cannotSubmitForBilling) onFile(e.dataTransfer.files?.[0] ?? null);
+                if (!cannotSubmitForBilling) onFiles(Array.from(e.dataTransfer.files ?? []));
               }}
               className={`mt-4 flex w-full flex-col items-center justify-center rounded-xl border border-dashed px-4 text-center transition hover:border-primary/50 hover:bg-primary/[0.02] ${compactSubmit ? "py-6" : "py-10"}`}
             >
               <UploadCloud className="h-7 w-7 text-primary" />
-              <span className="mt-3 text-sm font-semibold">Choose a document</span>
+              <span className="mt-3 text-sm font-semibold">Choose up to 5 documents</span>
               <span className="mt-1 text-xs text-muted-foreground">
-                or drag and drop it here
+                or drag and drop them here
               </span>
             </button>
           )}
@@ -1360,9 +1430,10 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
             </div>
             <div className="mt-4 grid gap-4">
               <label className="block">
-                <span className="text-xs font-medium">Title</span>
+                <span className="text-xs font-medium">Title{selectedFiles.length > 1 ? " (each file uses its filename)" : ""}</span>
                 <input
                   type="text"
+                  disabled={selectedFiles.length > 1 || submitting}
                   value={reportTitle}
                   maxLength={500}
                   onChange={(e) => setReportTitle(e.target.value)}
@@ -1532,8 +1603,12 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
           <div className="mt-4 rounded-xl border bg-muted/20 p-4 text-sm">
             <strong>
               {isPostpaid
-                ? `This check will add ${formatNaira(account.postpaid_rate_ngn ?? 0)} to your Postpaid balance after Originality Reports accepts the document.`
-                : "This check will use 1 credit after Originality Reports accepts the document."}
+                ? selectedFiles.length > 1
+                  ? `These ${selectedFiles.length} checks will add ${formatNaira((account.postpaid_rate_ngn ?? 0) * selectedFiles.length)} to your Postpaid balance if all documents are accepted.`
+                  : `This check will add ${formatNaira(account.postpaid_rate_ngn ?? 0)} to your Postpaid balance after Originality Reports accepts the document.`
+                : selectedFiles.length > 1
+                  ? `These checks will use ${selectedFiles.length} credits, one per accepted document.`
+                  : "This check will use 1 credit after Originality Reports accepts the document."}
             </strong>
             <div className="mt-1 text-xs text-muted-foreground">
               {isPostpaid ? (
@@ -1565,7 +1640,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
               !foundationReady ||
               cannotSubmitForBilling ||
               overFileWordLimit ||
-              (!isPostpaid && summary.available_credits < 1)
+              (!isPostpaid && summary.available_credits < selectedFiles.length)
             }
             className={compactSubmit ? "sr-only" : "mt-6 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-glow hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"}
           >
@@ -1581,8 +1656,8 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
               <AlertDialogHeader>
                 <AlertDialogTitle>No AI report for this document</AlertDialogTitle>
                 <AlertDialogDescription>
-                  This document has about {(wordCount.words ?? 0).toLocaleString()} words, which is over the 30,000-word limit for AI detection.
-                  Only the similarity report will be produced. Continuing still uses one check at the normal price
+                  At least one selected document has about {(wordCount.words ?? 0).toLocaleString()} words, which is over the 30,000-word limit for AI detection.
+                  Only a similarity report will be produced for documents over that limit. Each accepted document still uses one check at the normal price
                   {isPostpaid ? " on your Postpaid account" : " (1 credit)"}.
                 </AlertDialogDescription>
               </AlertDialogHeader>
@@ -1889,11 +1964,11 @@ function ReportButton({
 }: {
   report: TurnitinReportRow | undefined;
   label: string;
-  downloadingReport: string | null;
+  downloadingReport: ReadonlySet<string>;
   onDownload: (report: TurnitinReportRow) => void;
 }) {
   if (!report || report.status !== "available") return null;
-  const pending = downloadingReport === report.id;
+  const pending = downloadingReport.has(report.id);
   return (
     <button
       type="button"
@@ -1925,31 +2000,31 @@ function HistorySubmittedDate({ value }: { value: string | null | undefined }) {
 
 function HistoryDownloadMenu({ job, downloadingReport, onDownload, downloadingOriginal, onDownloadOriginal }: {
   job: TurnitinJobRow;
-  downloadingReport: string | null;
+  downloadingReport: ReadonlySet<string>;
   onDownload: (report: TurnitinReportRow) => void;
   downloadingOriginal: string | null;
   onDownloadOriginal: (jobId: string) => void;
 }) {
-  const pending = downloadingOriginal === job.id || job.reports.some(r => r.id === downloadingReport);
+  const pending = downloadingOriginal === job.id || job.reports.some(r => downloadingReport.has(r.id));
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" disabled={pending} aria-label={"Actions for " + (job.display_name || job.original_filename)}
+        <button type="button" aria-label={"Actions for " + (job.display_name || job.original_filename)}
           className="inline-flex items-center gap-1 rounded-md border border-input bg-background px-2.5 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50">
           {pending ? <LoaderCircle className="h-3 w-3 animate-spin" /> : null}
           {pending ? "Preparing…" : "Actions"} <ChevronDown className="h-3 w-3" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem disabled={!job.source_storage_path} onSelect={() => onDownloadOriginal(job.id)}>
+        <DropdownMenuItem disabled={!job.source_storage_path || downloadingOriginal === job.id} onSelect={() => onDownloadOriginal(job.id)}>
           <Download /> Download original submission
         </DropdownMenuItem>
         {!job.source_storage_path ? <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">Original file no longer available</DropdownMenuLabel> : null}
         <DropdownMenuSeparator />
         {(["similarity", "ai"] as const).map(type => {
           const report = reportFor(job, type);
-          return <DropdownMenuItem key={type} disabled={report?.status !== "available"} onSelect={() => { if (report) onDownload(report); }}>
-            <Download /> Download {type === "ai" ? "AI" : "Similarity"} report
+          return <DropdownMenuItem key={type} disabled={report?.status !== "available" || downloadingReport.has(report?.id ?? "")} onSelect={() => { if (report) onDownload(report); }}>
+            {downloadingReport.has(report?.id ?? "") ? <LoaderCircle className="animate-spin" /> : <Download />} Download {type === "ai" ? "AI" : "Similarity"} report
           </DropdownMenuItem>;
         })}
       </DropdownMenuContent>
@@ -1961,7 +2036,7 @@ function HistoryRow({
   job, downloadingReport, onDownload, downloadingOriginal, onDownloadOriginal, retryingJob, onRetry, onDelete,
 }: {
   job: TurnitinJobRow;
-  downloadingReport: string | null;
+  downloadingReport: ReadonlySet<string>;
   onDownload: (report: TurnitinReportRow) => void;
   downloadingOriginal: string | null;
   onDownloadOriginal: (jobId: string) => void;
@@ -2046,7 +2121,7 @@ function HistoryCard({
   job, downloadingReport, onDownload, downloadingOriginal, onDownloadOriginal, retryingJob, onRetry, onDelete,
 }: {
   job: TurnitinJobRow;
-  downloadingReport: string | null;
+  downloadingReport: ReadonlySet<string>;
   onDownload: (report: TurnitinReportRow) => void;
   downloadingOriginal: string | null;
   onDownloadOriginal: (jobId: string) => void;
