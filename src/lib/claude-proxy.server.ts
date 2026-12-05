@@ -7,7 +7,7 @@ import {inspectClaudeWriterRpc,sanitizeClaudeBootstrap,filterClaudeWriterHistory
 import {getClaudeUsage,reserveClaudeMessage,releaseClaudeMessage} from "@/lib/claude-controls.server";
 import {fetchClaudeProvider,claudeSharedBrowserTransport,claudeBrowserTransportEnabled} from "@/lib/claude-browser-fetch.server";
 import {claudeBrowserRoutePolicy} from "@/lib/claude-browser-route-policy";
-import {isDisabledClaudeModel,applyClaudeWriterModelPolicy,requestUsesDisabledModel,applyClaudeNewConversationDefaults,clampClaudeRequestEffort} from "@/lib/claude-model-policy";
+import {isDisabledClaudeModel,applyClaudeWriterBootstrapDefaults,applyClaudeWriterModelPolicy,requestUsesDisabledModel,applyClaudeNewConversationDefaults,clampClaudeRequestEffort} from "@/lib/claude-model-policy";
 /* Claude native OneClick, based on Grammarly's encrypted-vault and ticket setup.
  * Launch remains gated until real authenticated compatibility/isolation checks pass.
  */
@@ -800,7 +800,7 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
       }
       if (createId && upstream.ok && payload?.uuid !== createId)
         return plain(502, "Claude conversation could not be verified (CL-06).");
-      if(route.kind==="bootstrap")payload=sanitizeClaudeBootstrap(payload);
+      if(route.kind==="bootstrap")payload=applyClaudeWriterBootstrapDefaults(sanitizeClaudeBootstrap(payload));
       if(route.kind==="artifact_list"){
         const { data, error } = await (supabaseAdmin as any).from("claude_conversation_owners").select("conversation_id").eq("user_id", writer).eq("provider_account_key",account);
         if (error) return plain(503, "Could not load your files");

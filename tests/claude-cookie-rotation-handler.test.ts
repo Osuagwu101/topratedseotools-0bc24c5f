@@ -77,7 +77,7 @@ const request = () =>
     headers: { Cookie: "trst_claude_proxy=" + "a".repeat(43) + "; trst_claude_device=" + "f".repeat(32) },
   });
 let reply = () =>
-  new Response('{"ok":true}', {
+  new Response(JSON.stringify({ok:true,model_selector_state:[{id:"chat",model:"claude-sonnet-5-5",thinking:{type:"effort_and_mode",effort:"medium",mode:"auto"}}]}), {
     headers: {
       "Content-Type": "application/json",
       "Set-Cookie": "sessionKey=rotated-secret-123456; Path=/; Secure; HttpOnly",
@@ -87,6 +87,9 @@ globalThis.fetch = (async () => reply()) as typeof fetch;
 try {
   let response = await handle(request());
   assert.equal(response.status, 200);
+  const defaults = await response.json();
+  assert.equal(defaults.model_selector_state[0].model, "claude-sonnet-5-5");
+  assert.equal(defaults.model_selector_state[0].thinking.effort, "low");
   assert.equal(response.headers.get("set-cookie"), null);
   assert.equal(writes.length, 1);
   assert.equal(writes[0].filters.tool_slug, "claude");
