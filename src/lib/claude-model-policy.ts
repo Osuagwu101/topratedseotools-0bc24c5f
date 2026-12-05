@@ -67,6 +67,44 @@ export function applyClaudeWriterModelPolicy(value: any, depth = 0): any {
   return out;
 }
 
+/**
+ * Initial account/model-selector settings can override the organisation defaults.
+ * Apply only to bootstrap responses, never conversation responses or requests:
+ * opening a writer workspace starts at Sonnet / Low without rewriting old chats
+ * or overriding a selection the writer makes while composing a message.
+ */
+export function applyClaudeWriterBootstrapDefaults(value: any, depth = 0): any {
+  if (depth > 40 || !value || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => applyClaudeWriterBootstrapDefaults(item, depth + 1));
+  const out: any = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (key === "model_selector_state" && Array.isArray(item)) {
+      out[key] = item.map((state: any) => {
+        if (!state || typeof state !== "object" || state.id !== "chat") return state;
+        const thinking = state.thinking && typeof state.thinking === "object" ? state.thinking : {};
+        return {
+          ...state,
+          model: CLAUDE_WRITER_DEFAULT_MODEL,
+          thinking: { ...thinking, effort: CLAUDE_WRITER_DEFAULT_EFFORT },
+          ...(Array.isArray(state.thinking_by_model) ? {
+            thinking_by_model: state.thinking_by_model.map((model: any) =>
+              model?.id === CLAUDE_WRITER_DEFAULT_MODEL
+                ? { ...model, thinking: { ...model.thinking, effort: CLAUDE_WRITER_DEFAULT_EFFORT } }
+                : model),
+          } : {}),
+        };
+      });
+    } else if (key === "default_model") {
+      out[key] = CLAUDE_WRITER_DEFAULT_MODEL;
+    } else if (key === "default_effort" || key === "default_effort_level") {
+      out[key] = CLAUDE_WRITER_DEFAULT_EFFORT;
+    } else {
+      out[key] = applyClaudeWriterBootstrapDefaults(item, depth + 1);
+    }
+  }
+  return out;
+}
+
 /** True when any model field in a writer request names Fable or Opus. */
 export function requestUsesDisabledModel(payload: any): boolean {
   if (!payload || typeof payload !== "object") return false;
