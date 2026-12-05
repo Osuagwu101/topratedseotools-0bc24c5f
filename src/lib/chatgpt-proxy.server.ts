@@ -11,7 +11,7 @@ import { applyProjectAccess, buildProjectAccess, createdProjectId, isProjectId, 
 import {attachmentStorageEnabled,attachmentRows,restoreAttachments,scheduleAttachmentCapture,registerWriterFile,ownsWriterFile,claimOwnedGeneratedFile} from './chatgpt-attachments.server';
 import {durableHistoryEnabled,threadForAlias,historyLink,captureConversation,captureHistoryStream,savedHistoryItems,historyResume,finishHistoryResume,claimHistoryResume} from './chatgpt-history.server';
 import {historyPage,historyRoute,historyBootstrap} from './chatgpt-history-ui.server';
-import {applyChatGptBootstrapPolicy,applyChatGptWriterModelPolicy,clampChatGptRequestEffort,requestUsesDisabledChatGptModel} from "./chatgpt-model-policy";
+import {applyChatGptBootstrapPolicy,applyChatGptWriterModelPolicy,clampChatGptRequestEffort,downgradeRetiredChatGptRequestModel,requestUsesDisabledChatGptModel} from "./chatgpt-model-policy";
 import {continuationBody,HistoryContextError,mergeHistoryPage} from './chatgpt-history-model';
 import {imagePointerFileId,providerDownloadFileId} from './chatgpt-attachment-model';
 import {attachmentFileIds,createdUploadFileId} from './chatgpt-file-reference-model';
@@ -1201,7 +1201,8 @@ export async function handleChatGPTProxyRequest(request: Request) {
       if (modelPayload && typeof modelPayload === "object") {
         if (requestUsesDisabledChatGptModel(modelPayload))
           return jsonResponse({ detail: "Astra models are not available here. Choose another model." }, 403);
-        if (clampChatGptRequestEffort(modelPayload)) {
+        const movedModel = downgradeRetiredChatGptRequestModel(modelPayload);
+        if (clampChatGptRequestEffort(modelPayload) || movedModel) {
           bodyText = JSON.stringify(modelPayload);
           body = new TextEncoder().encode(bodyText).buffer;
         }

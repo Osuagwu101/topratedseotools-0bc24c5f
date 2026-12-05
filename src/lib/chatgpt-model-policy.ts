@@ -14,6 +14,12 @@ export const CHATGPT_WRITER_MAX_EFFORT = "high";
 const ASTRA = /(?:^|[-_.\s])astra(?:$|[-_.\s0-9])/i;
 export const isDisabledChatGptModel = (v: unknown) => typeof v === "string" && ASTRA.test(v);
 
+/** GPT-6.2 Sol is retired for writers: hidden from pickers, and requests naming it are moved to GPT-6.1 Sol. */
+const RETIRED = /(?:^|[^0-9])6[-_.\s]2[-_.\s]sol(?:$|[^a-z])/i;
+export const isRetiredChatGptModel = (v: unknown) => typeof v === "string" && RETIRED.test(v);
+const isHiddenModel = (v: unknown) => isDisabledChatGptModel(v) || isRetiredChatGptModel(v);
+const toReplacementModel = (v: string) => v.replace(/6([-_.\s])2/, (_m, sep: string) => `6${sep}1`);
+
 const letters = (v: unknown) => (typeof v === "string" ? v.toLowerCase().replace(/[^a-z]/g, "") : "");
 const DISABLED_EFFORTS = new Set(["xhigh", "extrahigh", "extra", "max", "maximum"]);
 const KNOWN_EFFORTS = new Set([
@@ -42,14 +48,14 @@ const MODEL_NAME_KEYS = [
   "display_text_full", "display_text_for_intelligence", "short_display_text_for_intelligence", "id",
 ];
 /** A bare model id such as "gpt-6.2-astra-wm" (no spaces), as found in slug lists. */
-const BARE_MODEL_ID = /^[a-z0-9._-]*astra[a-z0-9._-]*$/i;
-const isAstraKey = (k: string) => BARE_MODEL_ID.test(k);
+const BARE_MODEL_ID = /^[a-z0-9._-]+$/i;
+const isAstraKey = (k: string) => BARE_MODEL_ID.test(k) && isHiddenModel(k);
 
 /** An entry in a model/category/version list that names an Astra model. */
 function isAstraModelEntry(entry: any): boolean {
-  if (typeof entry === "string") return BARE_MODEL_ID.test(entry) && isDisabledChatGptModel(entry);
+  if (typeof entry === "string") return BARE_MODEL_ID.test(entry) && isHiddenModel(entry);
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
-  if (MODEL_NAME_KEYS.some((k) => isDisabledChatGptModel(entry[k]))) return true;
+  if (MODEL_NAME_KEYS.some((k) => isHiddenModel(entry[k]))) return true;
   // A chat or project that merely mentions the word in its title is not a model entry.
   return typeof entry.slug === "string" && (isDisabledChatGptModel(entry.title) || isDisabledChatGptModel(entry.display_name));
 }
@@ -66,6 +72,21 @@ export function applyChatGptWriterModelPolicy(value: any, depth = 0): any {
   const out: any = {};
   for (const [key, item] of Object.entries(value)) {
     if (isAstraKey(key)) continue; // e.g. a map keyed by "gpt-6-astra"
+    // The default model must never be a retired one: use the previous generation instead.
+    if (/^(?:default_model_slug|default_model|selected_model_slug)$/.test(key) && isRetiredChatGptModel(item)) { out[key] = toReplacementModel(item as string); continue; }
+    // Default slider positions for a retired model move to its replacement rather than vanishing.
+    if (key === "slider_settings" && Array.isArray(item)) {
+      out[key] = applyChatGptWriterModelPolicy(
+        item.map((e: any) => (e && typeof e === "object" && isRetiredChatGptModel(e.model_slug) ? { ...e, model_slug: toReplacementModel(e.model_slug) } : e)),
+        depth + 1,
+      );
+      continue;
+    }
+    // Never auto-upgrade writers onto a hidden model.
+    if (key === "model_upgrades" && item && typeof item === "object" && !Array.isArray(item)) {
+      out[key] = Object.fromEntries(Object.entries(item as Record<string, unknown>).filter(([k, v]) => !isHiddenModel(k) && !isHiddenModel(v)));
+      continue;
+    }
     if (EFFORT_VALUE_KEYS.test(key) && isDisabledChatGptEffort(item)) out[key] = CHATGPT_WRITER_MAX_EFFORT;
     else if (typeof item === "boolean" && /xhigh|extra_?high/i.test(key)) out[key] = false;
     else if (typeof item === "string" && STRINGIFIED_CONFIG.test(item) && /^\s*[\[{]/.test(item)) {
@@ -113,6 +134,19 @@ export function clampChatGptRequestEffort(payload: any, depth = 0): boolean {
       payload[key] = CHATGPT_WRITER_MAX_EFFORT;
       changed = true;
     } else if (item && typeof item === "object" && clampChatGptRequestEffort(item, depth + 1)) changed = true;
+  }
+  return changed;
+}
+
+/** Moves a writer request that names GPT-6.2 Sol onto GPT-6.1 Sol. Returns true if changed. */
+export function downgradeRetiredChatGptRequestModel(payload: any): boolean {
+  if (!payload || typeof payload !== "object") return false;
+  let changed = false;
+  for (const holder of [payload, payload.settings]) {
+    if (!holder || typeof holder !== "object") continue;
+    for (const k of ["model", "model_slug", "model_id", "model_name"]) {
+      if (isRetiredChatGptModel(holder[k])) { holder[k] = toReplacementModel(holder[k]); changed = true; }
+    }
   }
   return changed;
 }
