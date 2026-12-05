@@ -449,8 +449,12 @@ async function recordChatGPTProxyDiagnostic(
 export async function createChatGPTProxyLaunch(
   userId: string,
   appDeviceFingerprint?: string | null,
+  diagnosticSessionId?: string,
 ) {
   await requireToolEnabled();
+  const diagnostic = diagnosticSessionId
+    ? await (await import("./customer-diagnostics.server")).diagnosticForProxy(diagnosticSessionId, userId)
+    : null;
 
   const controls = await ensureChatGptUserControls(userId);
   if (controls.status !== "active") {
@@ -477,6 +481,7 @@ export async function createChatGPTProxyLaunch(
   const { error } = await (supabaseAdmin as any)
     .from("chatgpt_proxy_sessions")
     .insert({
+      diagnostic_session_id: diagnostic?.id ?? null,
       provider_account_key: controls.provider_account_key,
       token_hash: hashChatGPTProxyToken(token),
       user_id: userId,
@@ -490,7 +495,7 @@ export async function createChatGPTProxyLaunch(
     });
   if (error) throw new Error("Could not start ChatGPT. Please try again.");
 
-  await (supabaseAdmin as any)
+  if (!diagnostic) await (supabaseAdmin as any)
     .from("tool_usage")
     .insert({ tool_slug: "chatgpt", user_id: userId });
 
@@ -502,6 +507,15 @@ export async function createChatGPTProxyLaunch(
     proxyPublicOrigin: publicOrigin,
     handoffExpiresAt: expiresAt,
   };
+}
+
+const DIAGNOSTIC_NOTICE = '<div role="status" style="position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:2147483647;padding:12px 16px;border:1px solid #d97706;border-radius:8px;background:#fef3c7;color:#451a03;font:14px system-ui;max-width:90vw">Admin diagnostic · View only · Close this tab, then use Return to Admin on the customer dashboard.</div>';
+async function diagnosticHtmlResponse(response: Response, diagnostic: boolean) {
+  if (!diagnostic || !response.headers.get("content-type")?.includes("text/html")) return response;
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  const html = await response.text();
+  return new Response(html.replace(/<\/body>/i, DIAGNOSTIC_NOTICE + "</body>"), { status: response.status, headers });
 }
 
 function parseCookieHeader(request: Request) {
@@ -567,7 +581,7 @@ async function exchangeLaunchTicket(request: Request, ticket: string) {
   const nowIso = new Date().toISOString();
   const { data: row } = await (supabaseAdmin as any)
     .from("chatgpt_proxy_sessions")
-    .select("id, user_id, source_kind, source_id, expires_at, status, device_fingerprint, provider_account_key")
+    .select("id, user_id, source_kind, source_id, expires_at, status, device_fingerprint, provider_account_key, diagnostic_session_id")
     .eq("token_hash", hashChatGPTProxyToken(ticket))
     .eq("status", "issued")
     .gt("expires_at", nowIso)
@@ -591,6 +605,12 @@ async function exchangeLaunchTicket(request: Request, ticket: string) {
     return forbidden("Your ChatGPT access is no longer active.");
   }
 
+  let diagnostic = null;
+  if (row.diagnostic_session_id) {
+    try { diagnostic = await (await import("./customer-diagnostics.server")).diagnosticForProxy(row.diagnostic_session_id, userId); }
+    catch { return forbidden("Diagnostic session ended. Return to Admin."); }
+    if (assignment.status !== "active") return forbidden("Customer ChatGPT access is suspended.");
+  }
   const cookieDevice = parseCookieHeader(request).get(CHATGPT_DEVICE_COOKIE);
   const deviceFingerprint = isValidChatGptDeviceFingerprint(row.device_fingerprint)
     ? String(row.device_fingerprint)
@@ -599,6 +619,7 @@ async function exchangeLaunchTicket(request: Request, ticket: string) {
       : randomBytes(16).toString("hex");
 
   try {
+    if (!diagnostic) {
     const deviceGate = await registerOrTouchChatGptDevice(
       userId,
       deviceFingerprint,
@@ -608,6 +629,7 @@ async function exchangeLaunchTicket(request: Request, ticket: string) {
       return forbidden(
         "Your ChatGPT access is suspended because the device limit was exceeded. Please contact Admin.",
       );
+    }
     }
   } catch {
     return unavailable(request);
@@ -621,7 +643,7 @@ async function exchangeLaunchTicket(request: Request, ticket: string) {
 
   const sessionToken = randomBytes(32).toString("base64url");
   const sessionExpiresAt = new Date(
-    Date.now() + chatgptProxySessionHours() * 60 * 60 * 1000,
+    Math.min(Date.now() + chatgptProxySessionHours() * 60 * 60 * 1000, diagnostic ? Date.parse(diagnostic.expires_at) : Infinity),
   ).toISOString();
 
   const { data: activated, error } = await (supabaseAdmin as any)
@@ -667,7 +689,7 @@ async function requireProxySession(request: Request) {
   const nowIso = new Date().toISOString();
   const { data: row } = await (supabaseAdmin as any)
     .from("chatgpt_proxy_sessions")
-    .select("id, user_id, source_kind, source_id, expires_at, status, device_fingerprint, provider_account_key")
+    .select("id, user_id, source_kind, source_id, expires_at, status, device_fingerprint, provider_account_key, diagnostic_session_id")
     .eq("token_hash", hashChatGPTProxyToken(token))
     .eq("status", "active")
     .maybeSingle();
@@ -692,6 +714,10 @@ async function requireProxySession(request: Request) {
     return null;
   }
 
+  if (row.diagnostic_session_id) {
+    try { await (await import("./customer-diagnostics.server")).diagnosticForProxy(row.diagnostic_session_id, String(row.user_id)); }
+    catch { return null; }
+  } else {
   const { data: registeredDevice } = await (supabaseAdmin as any)
     .from("chatgpt_devices")
     .select("id")
@@ -706,6 +732,8 @@ async function requireProxySession(request: Request) {
     return null;
   }
 
+  }
+
   const stillActive = await sourceStillActive(String(row.user_id), {
     kind: row.source_kind as "order" | "grant",
     id: String(row.source_id),
@@ -718,7 +746,7 @@ async function requireProxySession(request: Request) {
     return null;
   }
 
-  await (supabaseAdmin as any)
+  if (!row.diagnostic_session_id) await (supabaseAdmin as any)
     .from("chatgpt_devices")
     .update({ last_seen_at: nowIso })
     .eq("user_id", row.user_id)
@@ -1041,11 +1069,17 @@ export async function handleChatGPTProxyRequest(request: Request) {
       ? url.pathname.slice(CHATGPT_PROXY_BASE.length)
       : "";
 
+  // Diagnostic sessions can inspect owned history, but cannot send messages,
+  // upload files, rename/delete chats, or continue an archived conversation.
+  if (proxySession.diagnostic_session_id && !["GET", "HEAD", "OPTIONS"].includes(request.method)
+    && !(request.method === "POST" && /^\/(?:backend-api|backend-anon)\/sentinel\/chat-requirements\/?$/.test(mapChatGPTClientApiPath(suffix)))) {
+    return jsonResponse({ detail: "Admin diagnostic session is view-only. Return to Admin when finished." }, 403);
+  }
   const durable = durableHistoryEnabled();
   if(durable) {
     try {
       const route = await historyRoute(request,suffix,proxyBase,String(proxySession.user_id),String(proxySession.id),jsonResponse);
-      if(route) return route;
+      if(route) return diagnosticHtmlResponse(route, !!proxySession.diagnostic_session_id);
     } catch { return unavailable(request); }
   }
   let targetOrigin = CHATGPT_UPSTREAM_ORIGIN;
@@ -1105,7 +1139,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
     else if (savedConversationDocumentRead) response = new Response(historyPage(proxyBase,[],savedHistory,0,attachmentStorageEnabled()?await attachmentRows(writerId,savedHistory.id):[]),{headers:standardHeaders('text/html; charset=utf-8')});
     else return null;
     response.headers.set('X-TRST-Saved-Conversation','1');
-    return response;
+    return diagnosticHtmlResponse(response, !!proxySession.diagnostic_session_id);
   };
   const originalMessages = durable && bodyText ? (()=>{try{return JSON.parse(bodyText).messages;}catch{return undefined;}})() : undefined;
   let continuationThread: string | undefined;
@@ -1568,6 +1602,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
       const marker=hashChatGPTProxyToken("project-isolation-v2:"+writerId+":"+account).slice(0,24);
       const script="<script>(()=>{try{const m="+JSON.stringify(marker)+";if(localStorage.getItem('trstChatGptAccount')!==m){localStorage.clear();sessionStorage.clear();localStorage.setItem('trstChatGptAccount',m)}}catch{}})();</script>";
       rewritten=rewritten.replace(/<head([^>]*)>/i,m=>m+script+(durable?historyBootstrap(proxyBase):''));
+      if (proxySession.diagnostic_session_id) rewritten = rewritten.replace(/<\/body>/i, DIAGNOSTIC_NOTICE + '</body>');
     }
     if (isChatGptOrigin && contentType.includes("text/html")) rewritten = applyChatGptBootstrapPolicy(rewritten);
     // Remove Astra models and the Extra high / Max levels from model lists.

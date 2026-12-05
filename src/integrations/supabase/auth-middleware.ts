@@ -113,8 +113,12 @@ export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server
       throw new Error('Unauthorized: Account suspended');
     }
 
+    const { diagnosticForAuthSession } = await import("@/lib/customer-diagnostics.server");
+    const diagnosticSession = await diagnosticForAuthSession(data.claims.session_id, data.claims.sub);
+
     return next({
       context: {
+        diagnosticSession,
         supabase,
         userId: data.claims.sub,
         claims: data.claims,
