@@ -866,6 +866,36 @@ export function isForwardedChatGPTClientHeader(name: string) {
   );
 }
 
+/**
+ * Optional "one steady device" mode (CHATGPT_FIXED_IDENTITY=1). Instead of copying each
+ * writer's own browser details to ChatGPT, always present the same browser identity and the
+ * device id saved in the shared login. Off by default so behaviour is unchanged until enabled.
+ */
+export function applyFixedChatGptIdentity(
+  h: Headers,
+  cookieHeader: string,
+  targetOrigin: string,
+  env: Record<string, string | undefined> = process.env,
+) {
+  if (env.CHATGPT_FIXED_IDENTITY !== "1") return;
+  h.set(
+    "User-Agent",
+    env.CHATGPT_FIXED_UA ||
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+  );
+  h.set(
+    "sec-ch-ua",
+    env.CHATGPT_FIXED_CH_UA ||
+      '"Chromium";v="142", "Google Chrome";v="142", "Not_A Brand";v="99"',
+  );
+  h.set("sec-ch-ua-mobile", "?0");
+  h.set("sec-ch-ua-platform", env.CHATGPT_FIXED_CH_PLATFORM || '"Windows"');
+  if (targetOrigin !== CHATGPT_UPSTREAM_ORIGIN) return;
+  const did = /(?:^|;\s*)oai-did=([^;]+)/.exec(cookieHeader)?.[1];
+  for (const [name] of [...h]) if (name.toLowerCase() === "oai-device-id") h.delete(name);
+  if (did) h.set("oai-device-id", decodeURIComponent(did));
+}
+
 export function upstreamHeaders(
   request: Request,
   cookieHeader: string,
@@ -939,6 +969,7 @@ export function upstreamHeaders(
     }
   }
   h.set("Referer", referer);
+  applyFixedChatGptIdentity(h, cookieHeader, targetOrigin);
   if (includeMasterCookie) h.set("Cookie", cookieHeader);
   return h;
 }
