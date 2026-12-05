@@ -9,6 +9,7 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createServerFn } from "@tanstack/react-start";
+import { CHATGPT_PROVIDER_ACCOUNTS, type ChatGptProviderAccount } from "./chatgpt-account-policy";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { logAdminActivity } from "@/lib/admin-audit.server";
@@ -45,7 +46,7 @@ async function assertSuperAdmin(ctx: { supabase: any; userId: string }) {
   return admin;
 }
 
-const accountInput=z.object({account_key:z.enum(["account_1","account_2"]).default("account_1")});
+const accountInput=z.object({account_key:z.enum(CHATGPT_PROVIDER_ACCOUNTS).default("account_1")});
 async function accountMetadata(admin:any,key:string){
  const {data,error}=await admin.from("chatgpt_provider_accounts").select("account_key,status,updated_at,verified_at").eq("account_key",key).maybeSingle();
  if(error)throw Error("Could not load ChatGPT account.");
@@ -59,7 +60,7 @@ export const adminListChatGptAccounts=createServerFn({method:"GET"}).middleware(
  const admin=await assertAdmin(context);const {data,error}=await context.supabase.rpc("is_super_admin",{_user_id:context.userId});
  if(error)throw Error("Could not check account permissions.");
  const {pendingChatGptSessionSave}=await import("./chatgpt-session-save-jobs.server");
- return {pending_save:pendingChatGptSessionSave(context.userId),can_manage:!!data,accounts:await Promise.all(["account_1","account_2"].map(key=>accountMetadata(admin,key)))};
+ return {pending_save:pendingChatGptSessionSave(context.userId),can_manage:!!data,accounts:await Promise.all(CHATGPT_PROVIDER_ACCOUNTS.map(key=>accountMetadata(admin,key)))};
 });
 async function backupBeforeChatGptSessionChange(admin:any,account:string,replacement?:string) {
  if(process.env.CHATGPT_DURABLE_HISTORY!=='1')return;
@@ -67,7 +68,7 @@ async function backupBeforeChatGptSessionChange(admin:any,account:string,replace
  if(error)throw Error('Could not check the existing ChatGPT account.');
  if(old?.status==='stored' && old.encrypted_payload) {
   const {backupChatGptSessionChange}=await import('./chatgpt-history-backup.server');
-  const result=await backupChatGptSessionChange(account as 'account_1'|'account_2',old.encrypted_payload,replacement);
+  const result=await backupChatGptSessionChange(account as ChatGptProviderAccount,old.encrypted_payload,replacement);
   if(result.failed)throw Error('Account unchanged: some chats or files could not be backed up. Paste a fresh session from the same ChatGPT account and retry. Saved history has been kept.');
  }
 }

@@ -11,7 +11,7 @@ import {
 } from "@/lib/chatgpt-session.functions";
 import { chatGptSessionSaveMessage } from "@/lib/chatgpt-session-save-message";
 
-type Account = "account_1" | "account_2";
+type Account = "account_1" | "account_2" | "account_3";
 export function ChatGptAccountsCard() {
   const key = ["admin-chatgpt-provider-accounts"];
   const { data, error } = useQuery({ queryKey: key, queryFn: () => adminListChatGptAccounts() });
@@ -79,12 +79,12 @@ export function ChatGptAccountsCard() {
   }
   return <div className="space-y-4">
     <h3 className="font-semibold">ChatGPT proxy accounts</h3>
-    <p className="text-sm text-muted-foreground">Save each account's authorised session separately. Verify Account 2 before assigning writers. Refreshing or revoking one account affects its own launches. Sessions are encrypted and never displayed after saving.</p>
-    {error ? <p role="alert">Could not load ChatGPT accounts.</p> : <div className="grid gap-4 lg:grid-cols-2">{data?.accounts.map(a => {
+    <p className="text-sm text-muted-foreground">Save each account's authorised session separately. Verify Account 2 and Account 3 before assigning writers. Refreshing or revoking one account affects its own launches. Sessions are encrypted and never displayed after saving.</p>
+    {error ? <p role="alert">Could not load ChatGPT accounts.</p> : <div className="grid gap-4 lg:grid-cols-3">{data?.accounts.map(a => {
       const account = a.account_key as Account;
       const saving = activeOperation?.account_key === account;
       return <div key={account} className="rounded-2xl border bg-card p-5">
-        <h4 className="font-semibold">{account === "account_1" ? "Account 1" : "Account 2"}</h4>
+        <h4 className="font-semibold">{account === "account_1" ? "Account 1" : account === "account_2" ? "Account 2" : "Account 3"}</h4>
         <p className="my-2 text-sm">{a.status.replaceAll("_", " ")}{a.verified_at ? " · verified" : ""}</p>
         <label className="text-xs" htmlFor={account + "-session"}>Authorised ChatGPT session JSON</label>
         <textarea id={account + "-session"} rows={8} autoComplete="off" spellCheck={false} data-1p-ignore="true" disabled={!data.can_manage || busy} className="mt-2 w-full rounded border bg-background p-3 font-mono text-xs" value={sessions[account] ?? ""} onChange={e => setSessions(s => ({ ...s, [account]: e.target.value }))} placeholder={'{"version":2,"cookies":[...]}'} />
