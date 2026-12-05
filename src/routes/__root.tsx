@@ -1,3 +1,4 @@
+import { CustomerDiagnosticBanner } from "@/components/auth/CustomerDiagnosticBanner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Outlet,
@@ -185,6 +186,7 @@ function RootComponent() {
         <EmailConfirmationFeedback />
         <MarketingProvider />
         <MarketingTags />
+        <CustomerDiagnosticBanner />
         <Outlet />
         <ConsentBanner />
         <Toaster position="top-right" richColors closeButton />

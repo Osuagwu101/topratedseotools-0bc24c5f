@@ -17,6 +17,7 @@ export const startChatGPTProxyLaunch = createServerFn({ method: "POST" })
     const launch = await createChatGPTProxyLaunch(
       context.userId,
       deviceFingerprint,
+      context.diagnosticSession?.id,
     );
     return {
       ok: true,

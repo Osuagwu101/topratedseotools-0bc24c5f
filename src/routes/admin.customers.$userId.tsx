@@ -1,3 +1,4 @@
+import { CustomerDiagnosticButton } from "@/components/admin/CustomerDiagnosticButton";
 import {WritingWorkspaceControlsCard} from "@/components/admin/WritingWorkspaceControlsCard";
 import {OneClickDeviceControlsCard} from "@/components/admin/OneClickDeviceControlsCard";
 import {GrammarlyControlsCard} from "@/components/admin/GrammarlyControlsCard";
@@ -132,6 +133,7 @@ function CustomerPage() {
                   {data.profile.email} · Registered {new Date(data.profile.registeredAt).toLocaleDateString()}
                 </p>
               </div>
+              <CustomerDiagnosticButton userId={userId} />
               <ResetPasswordButton userId={userId} />
               <AssignToolDialog userId={userId} onDone={() => refetch()} />
             </header>

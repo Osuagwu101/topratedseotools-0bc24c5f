@@ -43,7 +43,7 @@ function productionBrowserConfig() {
   return null;
 }
 
-function createSupabaseClient(adminMode = false) {
+function createSupabaseClient(adminMode = false, diagnosticMode = false) {
   // Production hostname is pinned to the production Supabase project so
   // preview/stale VITE_* variables cannot issue tokens from another project.
   // Non-production environments keep using their configured Vite/server values.
@@ -65,17 +65,39 @@ function createSupabaseClient(adminMode = false) {
     throw new Error(message);
   }
 
-  return createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+  const client = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
     global: {
       fetch: createSupabaseFetch(SUPABASE_PUBLISHABLE_KEY),
     },
     auth: {
-      storage: brokeredPreviewStorage(),
+      storage: diagnosticMode && typeof window !== "undefined" ? window.sessionStorage : brokeredPreviewStorage(),
+      ...(diagnosticMode ? { storageKey: "trst-customer-diagnostic-auth-v1", detectSessionInUrl: false } : {}),
       ...(adminMode ? { storageKey: "trst-admin-auth-v1" } : {}),
       persistSession: true,
-      autoRefreshToken: true,
+      autoRefreshToken: !diagnosticMode,
     }
   });
+  if (diagnosticMode) {
+    // A diagnostic logout must never revoke the customer's other devices.
+    const signOut = client.auth.signOut.bind(client.auth);
+    client.auth.signOut = () => signOut({ scope: "local" });
+    client.auth.updateUser = async () => ({ data: { user: null }, error: new Error("Account credentials cannot be changed in a diagnostic session.") as any });
+  }
+  return client;
+}
+
+let _diagnosticSupabase: ReturnType<typeof createSupabaseClient> | undefined;
+
+export const CUSTOMER_DIAGNOSTIC_KEY = "trst-customer-diagnostic-v1";
+export function customerDiagnostic() {
+  if (typeof window === "undefined") return null;
+  try {
+    const value = JSON.parse(window.sessionStorage.getItem(CUSTOMER_DIAGNOSTIC_KEY) || "null");
+    return value && typeof value.customerId === "string" && typeof value.expiresAt === "string" ? value as { id: string; customerId: string; email: string; expiresAt: string } : null;
+  } catch { return null; }
+}
+export function diagnosticSupabase() {
+  return _diagnosticSupabase ??= createSupabaseClient(false, true);
 }
 
 let _customerSupabase: ReturnType<typeof createSupabaseClient> | undefined;
@@ -84,6 +106,7 @@ function activeSupabase() {
   // Separate stored sessions without changing customer login storage.
   const admin = typeof window !== "undefined" && /^\/admin(?:\/|$)/.test(window.location.pathname);
   if (admin) return _adminSupabase ??= createSupabaseClient(true);
+  if (customerDiagnostic()) return diagnosticSupabase();
   return _customerSupabase ??= createSupabaseClient(false);
 }
 
