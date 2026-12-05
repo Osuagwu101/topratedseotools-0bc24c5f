@@ -1,6 +1,7 @@
 /* Phase 4 — Admin controls for ChatGPT access/device policy. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createServerFn } from "@tanstack/react-start";
+import { CHATGPT_PROVIDER_ACCOUNTS, type ChatGptProviderAccount } from "./chatgpt-account-policy";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { logAdminActivity } from "@/lib/admin-audit.server";
@@ -47,7 +48,7 @@ export const adminGetChatGptControls = createServerFn({ method: "GET" })
   });
 
 const updateInput = userInput.extend({
-  provider_account_key:z.enum(["account_1","account_2"]),
+  provider_account_key:z.enum(CHATGPT_PROVIDER_ACCOUNTS),
   device_limit: z.number().int().min(1).max(10),
   status: z.enum(["active", "suspended"]),
 });
@@ -145,7 +146,7 @@ export const adminListChatGptProjectGrants = createServerFn({ method: "GET" })
       .order("created_at", { ascending: false });
     if (error) throw new Error(error.message);
     return (rows ?? []) as Array<{
-      provider_account_key: "account_1" | "account_2";
+      provider_account_key: ChatGptProviderAccount;
       project_id: string;
       project_name: string | null;
       created_at: string;
@@ -153,7 +154,7 @@ export const adminListChatGptProjectGrants = createServerFn({ method: "GET" })
   });
 
 const grantInput = userInput.extend({
-  provider_account_key: z.enum(["account_1", "account_2"]),
+  provider_account_key: z.enum(CHATGPT_PROVIDER_ACCOUNTS),
   project: z.string().trim().min(1).max(500),
   project_name: z.string().trim().max(120).optional(),
 });
@@ -203,7 +204,7 @@ export const adminGrantChatGptProject = createServerFn({ method: "POST" })
   });
 
 const revokeInput = userInput.extend({
-  provider_account_key: z.enum(["account_1", "account_2"]),
+  provider_account_key: z.enum(CHATGPT_PROVIDER_ACCOUNTS),
   project_id: z.string().regex(/^g-p-[0-9a-f]{32}$/i),
 });
 

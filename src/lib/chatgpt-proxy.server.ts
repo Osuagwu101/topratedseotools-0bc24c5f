@@ -323,7 +323,7 @@ export async function loadEncryptedChatGPTSession(account:ChatGptProviderAccount
   if(!isChatGptProviderAccount(account))throw Error("Invalid ChatGPT account.");
   const {data,error}=await (supabaseAdmin as any).from("chatgpt_provider_accounts")
     .select("encrypted_payload,status,verified_at").eq("account_key",account).maybeSingle();
-  if(error||data?.status!=="stored"||!data.encrypted_payload||(account==="account_2"&&!data.verified_at))throw Error("Your assigned ChatGPT account needs an Admin refresh.");
+  if(error||data?.status!=="stored"||!data.encrypted_payload||(account!=="account_1"&&!data.verified_at))throw Error("Your assigned ChatGPT account needs an Admin refresh.");
   return String(data.encrypted_payload);
 }
 

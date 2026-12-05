@@ -16,7 +16,7 @@ import {
   adminRevokeChatGptProject,
 } from "@/lib/chatgpt-controls.functions";
 
-type Account = "account_1" | "account_2";
+type Account = "account_1" | "account_2" | "account_3";
 
 export function ChatGptProjectGrantsCard({
   userId,
@@ -98,6 +98,7 @@ export function ChatGptProjectGrantsCard({
           >
             <option value="account_1">Account 1</option>
             <option value="account_2">Account 2</option>
+            <option value="account_3">Account 3</option>
           </select>
         </div>
       </div>
@@ -130,7 +131,7 @@ export function ChatGptProjectGrantsCard({
                   <div className="font-medium">{row.project_name || row.project_id}</div>
                   <div className="text-xs text-muted-foreground">
                     {row.project_id} ·{" "}
-                    {row.provider_account_key === "account_2" ? "Account 2" : "Account 1"}
+                    {row.provider_account_key === "account_3" ? "Account 3" : row.provider_account_key === "account_2" ? "Account 2" : "Account 1"}
                   </div>
                 </div>
                 <Button
