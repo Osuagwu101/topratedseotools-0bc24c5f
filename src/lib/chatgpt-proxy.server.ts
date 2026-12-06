@@ -431,7 +431,10 @@ async function recordChatGPTProxyDiagnostic(
   proxySessionId: string,
   code: ChatGPTProxyDiagnosticCode,
   upstreamStatus: number | null = null,
+  reason = "",
 ) {
+  // One plain line in the server log saying why ChatGPT ended the login (no cookies or tokens).
+  if (code !== "upstream_ok" && /^upstream_(?:401|403)/.test(code)) console.warn("[chatgpt-login]", code, upstreamStatus ?? "-", reason || "-");
   try {
     await (supabaseAdmin as any)
       .from("chatgpt_proxy_sessions")
@@ -1361,7 +1364,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
     } catch(error) {
       if(error instanceof HistoryContextError) return jsonResponse({detail:error.message},409);
       if(error instanceof ChatGptLoginExpiredError){
-        await recordChatGPTProxyDiagnostic(String(proxySession.id),"upstream_401",401);
+        await recordChatGPTProxyDiagnostic(String(proxySession.id),"upstream_401",401,"session_refresh:"+(error as ChatGptLoginExpiredError).reason);
         return await savedConversationRead() ?? unavailable(request,"GPT-01");
       }
       return await savedConversationRead() ?? unavailable(request);
@@ -1405,7 +1408,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
   if (isChatGptOrigin && !isSecondaryHost && isChatGptSignInPath(target.pathname)) {
     // The saved login stopped working: ChatGPT is asking for a sign-in.
     // Writers get the clear notice, not ChatGPT's own sign-in page.
-    await recordChatGPTProxyDiagnostic(String(proxySession.id), "upstream_401", 401);
+    await recordChatGPTProxyDiagnostic(String(proxySession.id), "upstream_401", 401, "sign_in_page:" + target.pathname.slice(0, 40));
     return unavailable(request, "GPT-01");
   }
   let upstream: Response;
@@ -1442,6 +1445,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
         String(proxySession.id),
         "upstream_401",
         upstream.status,
+        "backend_401:" + target.pathname.replace(/[0-9a-f-]{20,}/gi, "{id}").slice(0, 50),
       );
       return await savedConversationRead() ?? unavailable(request, "GPT-01");
     }
@@ -1468,7 +1472,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
     if (!isSecondaryHost) {
       try {
         if (isChatGptSignInPath(new URL(location, targetOrigin).pathname)) {
-          await recordChatGPTProxyDiagnostic(String(proxySession.id), "upstream_401", upstream.status);
+          await recordChatGPTProxyDiagnostic(String(proxySession.id), "upstream_401", upstream.status, "sign_in_redirect");
           return unavailable(request, "GPT-01");
         }
       } catch {
