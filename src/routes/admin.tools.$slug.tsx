@@ -1,3 +1,4 @@
+import { TurnsDetectSignInDialog } from "@/components/admin/TurnsDetectSignInDialog";
 import { JenniSessionCard } from "@/components/admin/JenniSessionCard";
 import {ToolWorkspaceSetupCard} from "@/components/admin/ToolWorkspaceSetupCard";
 import {GrammarlyAccountsCard} from "@/components/admin/GrammarlyAccountsCard";
@@ -677,6 +678,7 @@ function formatTurnitinOriginalitySessionTime(value: string | null) {
 }
 
 function TurnsDetectSessionCard() {
+  const { data } = useSuspenseQuery(turnitinOriginalitySessionQuery);
   const testSession = useServerFn(adminTestTurnsDetectSession);
   const [testing, setTesting] = useState(false);
   const [message, setMessage] = useState("");
@@ -724,6 +726,7 @@ function TurnsDetectSessionCard() {
       >
         {testing ? "Testing session…" : "Test TurnsDetect session"}
       </button>
+      {data.can_manage && <TurnsDetectSignInDialog onSignedIn={() => void handleTest()} />}
       <p role="status" className="text-sm text-muted-foreground">{message}</p>
     </section>
   );
