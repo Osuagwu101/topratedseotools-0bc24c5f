@@ -6,6 +6,7 @@ type TurnsDetectSessionStatus =
   | { status: "connected"; aiPlagCredits: number };
 
 const readDashboard = `(() => {
+  if (location.href !== ${JSON.stringify(DASHBOARD)}) return null;
   const main = document.querySelector("main");
   const match = main?.innerText.match(/AI\\s*\\+\\s*PLAG\\s+credits\\s+([\\d,]+)/i);
   return match ? Number(match[1].replaceAll(",", "")) : null;
