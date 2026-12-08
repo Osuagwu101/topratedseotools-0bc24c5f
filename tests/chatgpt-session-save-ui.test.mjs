@@ -63,16 +63,17 @@ test('a failed backup preserves the pasted JSON and never reports a successful s
 });
 test('checking JSON in the form validates that candidate rather than the stored login',async()=>{
  const ui=await mount();try{
+  const initialChecks = ui.checks.length;
   await ui.fill('fresh candidate JSON');
   const check=ui.input().parentElement.querySelectorAll('button')[1];
   assert.equal(check.textContent,'Check pasted session');
   await act(async()=>check.click());await ui.flush();
-  assert.deepEqual(ui.checks,[{account_key:'account_2',session_data:'fresh candidate JSON'}]);
+  assert.deepEqual(ui.checks.slice(initialChecks),[{account_key:'account_2',session_data:'fresh candidate JSON'}]);
   assert.equal(ui.calls,0,'A check must not save the candidate');
   assert.equal(ui.input().value,'fresh candidate JSON');
   assert.match(ui.notices[0].message,/pasted session/);
   await ui.fill('');await act(async()=>check.click());await ui.flush();
-  assert.deepEqual(ui.checks[1],{account_key:'account_2'},'An empty form still verifies the stored session');
+  assert.deepEqual(ui.checks[initialChecks+1],{account_key:'account_2'},'An empty form still verifies the stored session');
  }finally{await ui.close();}
 });
 test.after(()=>dom.window.close());
