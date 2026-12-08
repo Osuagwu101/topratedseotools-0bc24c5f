@@ -7,6 +7,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { logAdminActivity } from "@/lib/admin-audit.server";
+import { turnsDetectLoginAction } from "@/lib/turnsdetect-login-window.server";
 import {
   encryptOriginalitySession,
   normaliseOriginalitySession,
@@ -36,7 +37,7 @@ async function assertSuperAdmin(ctx: { supabase: any; userId: string }) {
   if (error) throw new Error(error.message);
   if (!data) {
     throw new Error(
-      "Only a Super Admin can replace the Originality Reports authorised session.",
+      "Only a Super Admin can manage upstream Turnitin sessions.",
     );
   }
   return admin;
@@ -177,4 +178,13 @@ export const adminTestTurnsDetectSession = createServerFn({ method: "POST" })
     await assertAdmin(context);
     const { testTurnsDetectBrowserSession } = await import("@/lib/turnsdetect-browser-session.server");
     return testTurnsDetectBrowserSession();
+  });
+
+export const adminInteractWithTurnsDetectLogin = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => turnsDetectLoginAction.parse(input))
+  .handler(async ({ context, data }) => {
+    await assertSuperAdmin(context);
+    const { useTurnsDetectLoginWindow } = await import("@/lib/turnsdetect-login-window.server");
+    return useTurnsDetectLoginWindow(data);
   });
