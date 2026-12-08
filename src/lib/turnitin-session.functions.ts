@@ -188,3 +188,64 @@ export const adminInteractWithTurnsDetectLogin = createServerFn({ method: "POST"
     const { useTurnsDetectLoginWindow } = await import("@/lib/turnsdetect-login-window.server");
     return useTurnsDetectLoginWindow(data);
   });
+
+const turnsDetectVault = "turnitin_turnsdetect_authorized_session";
+
+export const adminGetTurnsDetectTokenStatus = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const admin = await assertAdmin(context);
+    const { data, error } = await admin.from(turnsDetectVault).select("updated_at").eq("id", "primary").maybeSingle();
+    if (error) throw new Error("Could not load the TurnsDetect session status.");
+    return { stored: !!data, updatedAt: data?.updated_at as string | undefined };
+  });
+
+export const adminSaveTurnsDetectToken = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: { token: string }) => z.object({ token: z.string().min(16).max(4100) }).parse(input))
+  .handler(async ({ context, data }) => {
+    const admin = await assertSuperAdmin(context);
+    const { normalizeTurnsDetectSession, verifyTurnsDetectSession, encryptTurnsDetectSession } =
+      await import("@/lib/turnsdetect-token-session.server");
+    const token = normalizeTurnsDetectSession(data.token);
+    const result = await verifyTurnsDetectSession(token);
+    const { error } = await admin.from(turnsDetectVault).upsert({
+      id: "primary",
+      encrypted_payload: encryptTurnsDetectSession(token),
+      updated_at: new Date().toISOString(),
+      updated_by: context.userId,
+    }, { onConflict: "id" });
+    if (error) throw new Error("Could not save the TurnsDetect session.");
+    await logAdminActivity(context, {
+      action: "turnitin.turnsdetect_session_replace", area: "tools",
+      target_type: "tool_authorized_session", target_id: "turnitin",
+      details: "TurnsDetect session verified and replaced.",
+    });
+    return result;
+  });
+
+export const adminTestTurnsDetectToken = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const admin = await assertAdmin(context);
+    const { data, error } = await admin.from(turnsDetectVault).select("encrypted_payload").eq("id", "primary").maybeSingle();
+    if (error) throw new Error("Could not load the TurnsDetect session.");
+    if (!data) throw new Error("Save a TurnsDetect session first.");
+    const { decryptTurnsDetectSession, verifyTurnsDetectSession } =
+      await import("@/lib/turnsdetect-token-session.server");
+    return verifyTurnsDetectSession(decryptTurnsDetectSession(data.encrypted_payload));
+  });
+
+export const adminRevokeTurnsDetectToken = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const admin = await assertSuperAdmin(context);
+    const { error } = await admin.from(turnsDetectVault).delete().eq("id", "primary");
+    if (error) throw new Error("Could not remove the saved TurnsDetect session.");
+    await logAdminActivity(context, {
+      action: "turnitin.turnsdetect_session_revoke", area: "tools",
+      target_type: "tool_authorized_session", target_id: "turnitin",
+      details: "Saved TurnsDetect session removed.",
+    });
+    return { ok: true };
+  });
