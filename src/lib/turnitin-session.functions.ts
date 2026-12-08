@@ -182,7 +182,7 @@ export const adminTestTurnsDetectSession = createServerFn({ method: "POST" })
 
 export const adminInteractWithTurnsDetectLogin = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) => turnsDetectLoginAction.parse(input))
+  .inputValidator((input: z.input<typeof turnsDetectLoginAction>) => turnsDetectLoginAction.parse(input))
   .handler(async ({ context, data }) => {
     await assertSuperAdmin(context);
     const { useTurnsDetectLoginWindow } = await import("@/lib/turnsdetect-login-window.server");
