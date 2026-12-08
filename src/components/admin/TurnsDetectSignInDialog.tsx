@@ -83,7 +83,7 @@ export function TurnsDetectSignInDialog({ onSignedIn }: { onSignedIn: () => void
             aria-label="TurnsDetect remote login screen"
             className="overflow-hidden rounded-md border outline-offset-4"
             onKeyDown={(event) => {
-              if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+              if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
               const key = browserKeys.find((value) => value === event.key);
               if (key) {
                 event.preventDefault();
