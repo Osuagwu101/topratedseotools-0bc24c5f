@@ -79,12 +79,6 @@ import {
   adminRevokeGrammarlySession,
 } from "@/lib/grammarly-session.functions";
 import {
-  adminGetQuillBotSessionStatus,
-  adminVerifyQuillBotSession,
-  adminSaveQuillBotSession,
-  adminRevokeQuillBotSession,
-} from "@/lib/quillbot-session.functions";
-import {
   adminGetTurnitinOriginalitySessionStatus,
   adminSaveTurnitinOriginalitySession,
   adminTestTurnitinOriginalitySession,
@@ -128,10 +122,6 @@ const chatGptSessionQuery = queryOptions({
   queryKey: ["admin-chatgpt-authorized-session"],
   queryFn: () => adminGetChatGptSessionStatus(),
 });
-const quillbotSessionQuery = queryOptions({
-  queryKey: ["admin-quillbot-authorized-session"],
-  queryFn: () => adminGetQuillBotSessionStatus(),
-});
 const turnitinOriginalitySessionQuery = queryOptions({
   queryKey: ["admin-turnitin-originality-session"],
   queryFn: () => adminGetTurnitinOriginalitySessionStatus(),
@@ -168,9 +158,6 @@ export const Route = createFileRoute("/admin/tools/$slug")({
         : []),
       ...(tool.slug === "chatgpt"
         ? [context.queryClient.ensureQueryData(chatGptSessionQuery)]
-        : []),
-      ...(tool.slug === "quillbot"
-        ? [context.queryClient.ensureQueryData(quillbotSessionQuery)]
         : []),
       ...(tool.slug === "turnitin"
         ? [context.queryClient.ensureQueryData(turnitinOriginalitySessionQuery)]
@@ -228,7 +215,7 @@ function AdminToolPage() {
     const ordersIndex = tabs.findIndex((item) => item.id === "orders");
     tabs.splice(ordersIndex < 0 ? tabs.length : ordersIndex, 0, {
       id: "session",
-      label: "Authorised session",
+      label: tool.slug === "quillbot" ? "Workspace setup" : "Authorised session",
       icon: KeyRound,
     });
   }
@@ -883,157 +870,25 @@ function formatGrammarlySessionTime(value: string | null) {
     : "Never";
 }
 
-function formatQuillBotSessionTime(value: string | null) {
-  return value
-    ? new Date(value).toISOString().replace("T", " ").replace(".000Z", " UTC")
-    : "Never";
-}
-
 function QuillBotSessionTab() {
-  const { data } = useSuspenseQuery(quillbotSessionQuery);
-  const saveSession = useServerFn(adminSaveQuillBotSession);
-  const verifySession = useServerFn(adminVerifyQuillBotSession);
-  const [verification,setVerification]=useState("");
-  const [verifying,setVerifying]=useState(false);
-  async function verify(){setVerifying(true);try{const r=await verifySession();setVerification(r.message);toast.success(r.message);}catch(e){const m=e instanceof Error?e.message:"Verification failed";setVerification(m);toast.error(m);}finally{setVerifying(false);}}
-  const revokeSession = useServerFn(adminRevokeQuillBotSession);
-  const qc = useQueryClient();
-  const [sessionData, setSessionData] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [revoking, setRevoking] = useState(false);
-
-  async function save() {
-    if (!sessionData.trim()) {
-      toast.error("Paste the authorised QuillBot session JSON first.");
-      return;
-    }
-    setSaving(true);
-    try {
-      await saveSession({ data: { session_data: sessionData.trim() } });
-      setSessionData("");
-      await qc.invalidateQueries({ queryKey: ["admin-quillbot-authorized-session"] });
-      setVerification("Saved. Verifying the live connection…");
-      await verify();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not save the QuillBot session.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function revoke() {
-    if (!confirm("Revoke the stored QuillBot authorised session? This also turns off QuillBot one-click launch.")) return;
-    setRevoking(true);
-    try {
-      await revokeSession();
-      setSessionData("");
-      await qc.invalidateQueries({ queryKey: ["admin-quillbot-authorized-session"] });
-      toast.success("QuillBot authorised session revoked.");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not revoke the QuillBot session.");
-    } finally {
-      setRevoking(false);
-    }
-  }
-
   return (
-    <div className="space-y-4">
-      <div className="rounded-2xl border bg-card p-5 shadow-card">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold">QuillBot authorised session ({data.account_key})</h3>
-            <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">
-              Import the shared QuillBot Premium account’s Application cookies. Values are encrypted and never shown after saving. Use Verify connection to check Premium access.
-            </p>
-          </div>
-          <div className="text-right">
-            <span
-              className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase ${
-                data.configured
-                  ? "bg-success/15 text-success"
-                  : data.status === "disabled"
-                    ? "bg-destructive/10 text-destructive"
-                    : "bg-muted text-muted-foreground"
-              }`}
-            >
-              {data.configured ? "Stored" : data.status === "disabled" ? "Disabled" : "Not configured"}
-            </span>
-            <div className="mt-1 text-[11px] text-muted-foreground">
-              Last changed: {formatQuillBotSessionTime(data.updated_at)}
-            </div>
-            <div className="mt-1 text-[11px] text-muted-foreground">
-              One-click launch: {data.one_click_enabled ? "On" : "Off"}
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-4 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
-          Recommended: run the QuillBot export snippet in your browser console on quillbot.com while signed in, then paste the result. It includes the sign-in
-          refresh token, so QuillBot stays signed in instead of expiring after an hour. Do not sign out of QuillBot in that browser afterwards. Revoking here also
-          turns off one-click launch for writers until a fresh session is saved.
-        </div>
-      </div>
-
-      <div className="rounded-2xl border bg-card p-5 shadow-card">
-        <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          QuillBot session JSON
-        </div>
-        <textarea
-          value={sessionData}
-          onChange={(e) => setSessionData(e.target.value)}
-          rows={12}
-          autoComplete="off"
-          spellCheck={false}
-          data-1p-ignore="true"
-          data-lpignore="true"
-          disabled={!data.can_manage || saving || revoking}
-          placeholder={'{"connect.sid":"...","useridtoken":"...","authenticated":"true","premium":"true"}'}
-          className="mt-2 w-full resize-y rounded-md border bg-background px-3 py-2 font-mono text-xs leading-relaxed"
-        />
-        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-          Paste the export snippet result (recommended). A plain cookie export or cookie JSON with useridtoken is still accepted, but it only lasts about an hour.
-          Do not paste secret session values into chat.
-        </p>
-
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          {!data.can_manage ? (
-            <span className="text-xs text-muted-foreground">
-              Only a Super Admin can replace or revoke the QuillBot authorised session.
-            </span>
-          ) : (
-            <span className="text-xs text-muted-foreground">
-              Stored data is write-only here and encrypted before database storage.
-            </span>
-          )}
-          <div className="flex gap-2">
-            {data.configured ? (
-              <button
-                type="button"
-                onClick={revoke}
-                disabled={!data.can_manage || saving || revoking}
-                className="inline-flex items-center gap-1.5 rounded-full border border-destructive/40 px-4 py-2 text-sm font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
-              >
-                {revoking ? "Revoking…" : "Revoke session"}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={save}
-              disabled={!data.can_manage || saving || revoking || !sessionData.trim()}
-              className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-glow hover:opacity-90 disabled:opacity-50"
-            >
-              <Save className="h-4 w-4" />
-              {saving ? "Saving…" : data.configured ? "Replace session" : "Save session"}
-            </button>
-            <button type="button" onClick={verify} disabled={!data.can_manage || verifying || saving || !data.configured} className="rounded-full border px-4 py-2 text-sm">{verifying?"Verifying…":"Verify connection"}</button>
-            <p role="status" className="text-xs">{verification}</p>
-          </div>
-        </div>
-      </div>
-    </div>
+    <section className="space-y-3 rounded-2xl border bg-card p-5 shadow-card">
+      <h3 className="text-sm font-semibold">QuillBot Team Plan</h3>
+      <p className="text-sm text-muted-foreground">
+        Invite each writer from the QuillBot Team Dashboard. The writer accepts the invitation
+        and signs in to QuillBot with that account.
+      </p>
+      <p className="text-sm text-muted-foreground">
+        Manage TopRated access under Access &amp; Availability and manage writer device limits
+        from the customer record. QuillBot enforces tool availability and usage under the writer’s plan.
+      </p>
+      <a href="https://quillbot.com/upgrade/teams" target="_blank" rel="noopener noreferrer"
+        className="inline-flex rounded-full border px-4 py-2 text-sm font-medium">
+        Open QuillBot for Teams
+      </a>
+    </section>
   );
 }
-
 
 /* -------------------- StealthWriter proxy accounts -------------------- */
 

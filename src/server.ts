@@ -33,6 +33,7 @@ import {
 } from "./lib/writehuman-proxy.server";
 
 import { handleClaudeNativeRedeem } from "./lib/claude-native.server";
+import { handleQuillBotWorkspaceRequest, isQuillBotWorkspaceRequest } from "./lib/quillbot-workspace.server";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -79,6 +80,7 @@ export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
       const url = new URL(request.url);
+      if (isQuillBotWorkspaceRequest(request)) return await handleQuillBotWorkspaceRequest(request);
       if (url.pathname === "/api/claude-native/redeem") return await handleClaudeNativeRedeem(request);
       if (isDedicatedClaudeProxyRequest(request)) return await handleClaudeProxyRequest(request);
       // grammarly.topratedseotools.com serves only the Grammarly proxy.
