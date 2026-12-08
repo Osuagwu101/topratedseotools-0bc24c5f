@@ -817,7 +817,7 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
       // Unknown payload formats must never expose the shared account's history.
       // The client builds this list URL in an inline script. Ignore only the URL token.
       const stateCheck = text.replace(/(["'])\/chat_conversations_v2(?=\?limit=)/gi, "$1/")
-        replace(/(\x60)\/chat_conversations(?=\/\$\{[A-Za-z_$][\w$]*\}\?tree=[\w-]+&rendering_mode=[\w-]+&render_all_tools=[\w-]+&include_inline_comparison=[\w-]+&renders_source_card=[\w-]+&consistency=[\w-]+\x60)/g, "$1/");
+        replace(/(\x60)\/?chat_conversations(?=\/\$\{[A-Za-z_$][\w$]*\}\?tree=[\w-]+&rendering_mode=[\w-]+&render_all_tools=[\w-]+&include_inline_comparison=[\w-]+&renders_source_card=[\w-]+&consistency=[\w-]+\x60)/g, "$1/");
       if ((!shared && /chat_conversations|chat_messages|project_uuid|\\\\u0022chat_/i.test(stateCheck)) || /["']sessionKey["']\s*:/.test(text))
         return plain(502, "Claude returned embedded private state. Contact Admin (CL-06).");
       text = text.replace(/<head([^>]*)>/i, (m) => m + writerBootstrap(writer+":"+account+":"+snapshot.generation) + claudeBootstrapScript());
