@@ -22,7 +22,7 @@ export const adminGetOneClickDevices=createServerFn({method:"GET"}).middleware([
  }));
 });
 export const adminSetOneClickDeviceLimit=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
- .inputValidator(v=>input.extend({device_limit:z.number().int().min(1).max(10)}).parse(v))
+ .inputValidator(v=>input.extend({device_limit:z.number().int().min(1).max(50)}).parse(v))
  .handler(async({data,context})=>{
  const db=await admin(context);
  const row={user_id:data.userId,device_limit:data.device_limit,updated_at:new Date().toISOString()};
