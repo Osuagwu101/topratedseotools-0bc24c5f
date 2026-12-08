@@ -170,3 +170,11 @@ export const adminRevokeTurnitinOriginalitySession = createServerFn({
 
     return { ok: true, status: "revoked", updated_at: now };
   });
+
+export const adminTestTurnsDetectSession = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    await assertAdmin(context);
+    const { testTurnsDetectBrowserSession } = await import("@/lib/turnsdetect-browser-session.server");
+    return testTurnsDetectBrowserSession();
+  });
