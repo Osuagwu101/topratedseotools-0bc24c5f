@@ -168,6 +168,11 @@ function Dashboard() {
     (setting) => setting.tool_slug === "stealthwriter",
   );
 
+  const quillBotTool = getTool("quillbot");
+  const quillBotSetting = toolSettingsData?.settings.find(
+    (setting) => setting.tool_slug === "quillbot",
+  );
+
   const stealthWriterExpiry = activeStealthWriterOrder?.expires_at
     ? new Date(activeStealthWriterOrder.expires_at)
     : null;
@@ -419,7 +424,21 @@ function Dashboard() {
             </div>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {activeOrders.filter((o) => o.tool_slug !== "stealthwriter").map((o) => {
+              {quillBotTool && (paidSlugs.has("quillbot") || grantOnly.some((grant) => grant.tool_slug === "quillbot")) && (
+                <button
+                  type="button"
+                  onClick={() => void launchTool(quillBotTool, quillBotSetting)}
+                  className="group flex items-center gap-3 rounded-xl border bg-card p-4 text-left shadow-card transition hover:border-primary/40"
+                >
+                  <ToolBrandMark tool={quillBotTool} size="sm" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium">QuillBot</span>
+                    <span className="block text-xs text-muted-foreground">Launch workspace</span>
+                  </span>
+                  <ExternalLink className="h-4 w-4 text-muted-foreground group-hover:text-primary" />
+                </button>
+              )}
+              {activeOrders.filter((o) => o.tool_slug !== "stealthwriter" && o.tool_slug !== "quillbot").map((o) => {
                 const t = getTool(o.tool_slug);
                 if (!t) return null;
                 return (
@@ -445,7 +464,7 @@ function Dashboard() {
                 );
               })}
 
-              {grantOnly.filter((g) => g.tool_slug !== "stealthwriter").map((g) => {
+              {grantOnly.filter((g) => g.tool_slug !== "stealthwriter" && g.tool_slug !== "quillbot").map((g) => {
                 const t = getTool(g.tool_slug);
                 if (!t) return null;
                 return (

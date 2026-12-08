@@ -12,7 +12,7 @@ import { startChatGPTProxyLaunch } from "@/lib/chatgpt-proxy.functions";
 import { startClaudeProxyLaunch } from "@/lib/claude-proxy.functions";
 import { startWriteHumanProxyLaunch } from "@/lib/writehuman-proxy.functions";
 import { startGrammarlyProxyLaunch } from "@/lib/grammarly-proxy.functions";
-import { startQuillBotProxyLaunch } from "@/lib/quillbot-app-launch.functions";
+import { startQuillBotWorkspaceLaunch } from "@/lib/quillbot-app-launch.functions";
 import { validateSneakWriteLaunchUrl } from "@/lib/direct-sso-url";
 import { resolveBrowserViewport } from "@/lib/browser-viewer";
 import { isPhraslyToolSlug } from "@/lib/phrasly-proxy-policy";
@@ -59,7 +59,7 @@ function validateClientLaunchUrl(
       !!trustedProxyOrigin &&
       launchUrl.origin === trustedProxyOrigin &&
       launchUrl.protocol === "https:" &&
-      launchUrl.pathname === "/__trst/enter";
+      launchUrl.pathname === (toolSlug === "quillbot" ? "/__trst/quillbot-workspace" : "/__trst/enter");
     if (!dedicated) throw new Error("The tool proxy returned an invalid launch URL.");
     return launchUrl;
   }
@@ -99,10 +99,11 @@ export async function launchTool(
 ): Promise<LaunchResult> {
   // Claude access is decided by the server. A missing or stale client setting
   // must never send a writer to the public Claude login.
-  const useOneClick = tool.slug === "claude" || !!setting?.one_click_auth_enabled;
+  const useOneClick = tool.slug === "claude" || tool.slug === "quillbot" || !!setting?.one_click_auth_enabled;
   const mode = setting?.launch_mode ?? "new_tab";
 
   if (useOneClick) {
+    let quillBotTimeout: ReturnType<typeof setTimeout> | undefined;
     let handoffWindow: Window | null = null;
     if (mode !== "same_tab") {
       const features = mode === "popup" ? "width=1100,height=800" : undefined;
@@ -156,7 +157,12 @@ export async function launchTool(
               : tool.slug === "grammarly"
                 ? await startGrammarlyProxyLaunch()
               : tool.slug === "quillbot"
-                ? await startQuillBotProxyLaunch()
+                ? await Promise.race([
+                    startQuillBotWorkspaceLaunch(),
+                    new Promise<never>((_, reject) => {
+                      quillBotTimeout = setTimeout(() => reject(new Error("Opening the QuillBot workspace took too long.")), 10000);
+                    }),
+                  ])
               : tool.slug === "chatgpt"
                 ? await (async () => {
                     const deviceReady = await fetch("/api/chatgpt-device", {
@@ -213,8 +219,16 @@ export async function launchTool(
       if (handoffWindow && !handoffWindow.closed) handoffWindow.close();
       const errorMsg =
         err instanceof Error ? err.message : "One-Click Login failed. Please try again.";
-      toast.error(errorMsg, { id: toastId, duration: 5000 });
+      toast.error(errorMsg, {
+        id: toastId,
+        duration: 5000,
+        action: tool.slug === "quillbot"
+          ? { label: "Retry", onClick: () => { void launchTool(tool, setting, options); } }
+          : undefined,
+      });
       return { status: "error", error: errorMsg };
+    } finally {
+      clearTimeout(quillBotTimeout);
     }
   }
 
