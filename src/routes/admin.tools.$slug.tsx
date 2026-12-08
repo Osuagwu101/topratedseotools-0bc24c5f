@@ -86,6 +86,7 @@ import {
 } from "@/lib/quillbot-session.functions";
 import {
   adminGetTurnitinOriginalitySessionStatus,
+  adminTestTurnsDetectSession,
   adminSaveTurnitinOriginalitySession,
   adminTestTurnitinOriginalitySession,
   adminRevokeTurnitinOriginalitySession,
@@ -328,7 +329,10 @@ function AdminToolPage() {
             <StealthWriterSessionTab />
           )}
           {tab === "session" && tool.slug === "turnitin" && (
-            <TurnitinOriginalitySessionTab />
+            <div className="space-y-4">
+              <TurnitinOriginalitySessionTab />
+              <TurnsDetectSessionCard />
+            </div>
           )}
           {tab === "credentials" && <CredentialsTab tool={tool} />}
           {tab === "orders" && <OrdersTab slug={tool.slug} />}
@@ -670,6 +674,59 @@ function formatTurnitinOriginalitySessionTime(value: string | null) {
   return value
     ? new Date(value).toISOString().replace("T", " ").replace(".000Z", " UTC")
     : "Never";
+}
+
+function TurnsDetectSessionCard() {
+  const testSession = useServerFn(adminTestTurnsDetectSession);
+  const [testing, setTesting] = useState(false);
+  const [message, setMessage] = useState("");
+
+  async function handleTest() {
+    setTesting(true);
+    setMessage("");
+    try {
+      const result = await testSession();
+      switch (result.status) {
+        case "connected":
+          setMessage(`Connected. AI+PLAG credits available: ${result.aiPlagCredits}.`);
+          break;
+        case "not_configured":
+          setMessage("The dedicated TurnsDetect browser has not been configured on the server.");
+          break;
+        case "sign_in_required":
+          setMessage("Sign in to TurnsDetect in the dedicated server browser and open My Documents.");
+          break;
+        case "dashboard_unavailable":
+          setMessage("Open My Documents in the dedicated TurnsDetect browser and wait for the credit balance to load.");
+          break;
+        case "unreachable":
+          setMessage("The dedicated TurnsDetect browser is unavailable.");
+          break;
+      }
+    } catch {
+      setMessage("Could not test the TurnsDetect session.");
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  return (
+    <section className="space-y-3 rounded-xl border border-border bg-card p-5">
+      <h3 className="font-semibold">TurnsDetect session</h3>
+      <p className="text-sm text-muted-foreground">
+        Sign in through the dedicated TurnsDetect browser. Live checks use Originality.report.
+      </p>
+      <button
+        type="button"
+        onClick={handleTest}
+        disabled={testing}
+        className="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50"
+      >
+        {testing ? "Testing session…" : "Test TurnsDetect session"}
+      </button>
+      <p role="status" className="text-sm text-muted-foreground">{message}</p>
+    </section>
+  );
 }
 
 function TurnitinOriginalitySessionTab() {
