@@ -1,4 +1,4 @@
-create table public.turnitin_turnsdetect_authorized_session (
+create table if not exists public.turnitin_turnsdetect_authorized_session (
   id text primary key check (id = 'primary'),
   encrypted_payload text not null,
   updated_at timestamptz not null default now(),
