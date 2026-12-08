@@ -1,4 +1,3 @@
-import { TurnsDetectSignInDialog } from "@/components/admin/TurnsDetectSignInDialog";
 import { JenniSessionCard } from "@/components/admin/JenniSessionCard";
 import {ToolWorkspaceSetupCard} from "@/components/admin/ToolWorkspaceSetupCard";
 import {GrammarlyAccountsCard} from "@/components/admin/GrammarlyAccountsCard";
@@ -15,7 +14,7 @@ import {ClaudeAccountsCard} from "@/components/admin/ClaudeAccountsCard";
 import { requireAdminOrRedirect } from "@/lib/admin-gate";
 import { createFileRoute, Link, notFound, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { queryOptions, useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useSuspenseQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -87,7 +86,10 @@ import {
 } from "@/lib/quillbot-session.functions";
 import {
   adminGetTurnitinOriginalitySessionStatus,
-  adminTestTurnsDetectSession,
+  adminGetTurnsDetectTokenStatus,
+  adminSaveTurnsDetectToken,
+  adminTestTurnsDetectToken,
+  adminRevokeTurnsDetectToken,
   adminSaveTurnitinOriginalitySession,
   adminTestTurnitinOriginalitySession,
   adminRevokeTurnitinOriginalitySession,
@@ -678,55 +680,78 @@ function formatTurnitinOriginalitySessionTime(value: string | null) {
 }
 
 function TurnsDetectSessionCard() {
-  const { data } = useSuspenseQuery(turnitinOriginalitySessionQuery);
-  const testSession = useServerFn(adminTestTurnsDetectSession);
-  const [testing, setTesting] = useState(false);
+  const { data: permissions } = useSuspenseQuery(turnitinOriginalitySessionQuery);
+  const queryClient = useQueryClient();
+  const status = useQuery({
+    queryKey: ["admin-turnsdetect-token"],
+    queryFn: () => adminGetTurnsDetectTokenStatus(),
+  });
+  const save = useServerFn(adminSaveTurnsDetectToken);
+  const test = useServerFn(adminTestTurnsDetectToken);
+  const revoke = useServerFn(adminRevokeTurnsDetectToken);
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
-  async function handleTest() {
-    setTesting(true);
+  async function run(action: "save" | "test" | "remove") {
+    if (action === "remove" && !confirm("Remove the saved TurnsDetect session?")) return;
+    setBusy(true);
     setMessage("");
     try {
-      const result = await testSession();
-      switch (result.status) {
-        case "connected":
-          setMessage(`Connected. AI+PLAG credits available: ${result.aiPlagCredits}.`);
-          break;
-        case "not_configured":
-          setMessage("The dedicated TurnsDetect browser has not been configured on the server.");
-          break;
-        case "sign_in_required":
-          setMessage("Sign in to TurnsDetect in the dedicated server browser and open My Documents.");
-          break;
-        case "dashboard_unavailable":
-          setMessage("Open My Documents in the dedicated TurnsDetect browser and wait for the credit balance to load.");
-          break;
-        case "unreachable":
-          setMessage("The dedicated TurnsDetect browser is unavailable.");
-          break;
+      if (action === "remove") {
+        await revoke();
+        setToken("");
+        setMessage("Saved TurnsDetect session removed.");
+      } else {
+        const result = action === "save" ? await save({ data: { token: token.trim() } }) : await test();
+        if (action === "save") setToken("");
+        setMessage(`Session verified. AI+PLAG credits available: ${result.aiPlagCredits}.`);
       }
-    } catch {
-      setMessage("Could not test the TurnsDetect session.");
+      if (action !== "test") await queryClient.invalidateQueries({ queryKey: ["admin-turnsdetect-token"] });
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not complete the TurnsDetect session request.");
     } finally {
-      setTesting(false);
+      setBusy(false);
     }
   }
 
+  const button = "rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50";
   return (
     <section className="space-y-3 rounded-xl border border-border bg-card p-5">
-      <h3 className="font-semibold">TurnsDetect session</h3>
+      <h3 className="font-semibold">TurnsDetect authorised session</h3>
       <p className="text-sm text-muted-foreground">
-        Sign in through the dedicated TurnsDetect browser. Live checks use Originality.report.
+        {status.isPending ? "Loading session status…" : status.isError ? "Could not load session status."
+          : status.data?.stored ? `Stored · Last changed ${formatTurnitinOriginalitySessionTime(status.data.updatedAt ?? null)}` : "No session stored."}
       </p>
-      <button
-        type="button"
-        onClick={handleTest}
-        disabled={testing}
-        className="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50"
-      >
-        {testing ? "Testing session…" : "Test TurnsDetect session"}
-      </button>
-      {data.can_manage && <TurnsDetectSignInDialog onSignedIn={() => void handleTest()} />}
+      {permissions.can_manage && (
+        <div className="space-y-2">
+          <label htmlFor="turnsdetect-token" className="block text-sm font-medium">TurnsDetect Session ID</label>
+          <input
+            id="turnsdetect-token"
+            type="password"
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={4100}
+            placeholder="Paste the vt_token value"
+            className="w-full rounded-lg border border-border bg-background p-3 font-mono text-sm"
+          />
+          <p className="text-sm text-muted-foreground">
+            While signed in to TurnsDetect, open DevTools → Application → Local Storage →
+            https://turnsdetect.com and copy the value of <code>vt_token</code>. Save and Test are read-only upstream checks.
+          </p>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={button} disabled={busy || !status.data?.stored} onClick={() => void run("test")}>Test session</button>
+        {permissions.can_manage && <>
+          <button type="button" className={button} disabled={busy || !status.data?.stored} onClick={() => void run("remove")}>Revoke</button>
+          <button type="button" className={button} disabled={busy || token.trim().length < 16} onClick={() => void run("save")}>
+            {status.data?.stored ? "Replace session" : "Save session"}
+          </button>
+        </>}
+      </div>
       <p role="status" className="text-sm text-muted-foreground">{message}</p>
     </section>
   );
