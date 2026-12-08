@@ -86,6 +86,7 @@ import {
 } from "@/lib/quillbot-session.functions";
 import {
   adminGetTurnitinOriginalitySessionStatus,
+  adminTestTurnitinDirectConnection,
   adminSaveTurnitinOriginalitySession,
   adminTestTurnitinOriginalitySession,
   adminRevokeTurnitinOriginalitySession,
@@ -328,7 +329,10 @@ function AdminToolPage() {
             <StealthWriterSessionTab />
           )}
           {tab === "session" && tool.slug === "turnitin" && (
-            <TurnitinOriginalitySessionTab />
+            <div className="space-y-4">
+              <TurnitinOriginalitySessionTab />
+              <TurnitinDirectConnectionCard />
+            </div>
           )}
           {tab === "credentials" && <CredentialsTab tool={tool} />}
           {tab === "orders" && <OrdersTab slug={tool.slug} />}
@@ -670,6 +674,64 @@ function formatTurnitinOriginalitySessionTime(value: string | null) {
   return value
     ? new Date(value).toISOString().replace("T", " ").replace(".000Z", " UTC")
     : "Never";
+}
+
+function TurnitinDirectConnectionCard() {
+  const testConnection = useServerFn(adminTestTurnitinDirectConnection);
+  const [testing, setTesting] = useState(false);
+  const [message, setMessage] = useState("");
+
+  async function handleTest() {
+    setTesting(true);
+    setMessage("");
+    try {
+      const result = await testConnection();
+      switch (result.status) {
+        case "connected":
+          setMessage(result.requiresEula
+            ? "Connected. This tenant requires Turnitin EULA acceptance."
+            : "Connected. This tenant does not require Turnitin EULA acceptance.");
+          break;
+        case "not_configured":
+          setMessage("Configure the Turnitin tenant and API key on the application server.");
+          break;
+        case "invalid_tenant":
+          setMessage("Enter a tenant hostname such as institution.turnitin.com in the server configuration.");
+          break;
+        case "http_error":
+          setMessage(`Turnitin returned HTTP ${result.code}.`);
+          break;
+        case "unexpected_response":
+          setMessage("Turnitin returned an unexpected features response.");
+          break;
+        case "connection_failed":
+          setMessage("Could not reach the Turnitin API.");
+          break;
+      }
+    } catch {
+      setMessage("Could not run the Turnitin connection test.");
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  return (
+    <section className="space-y-3 rounded-xl border border-border bg-card p-5">
+      <h3 className="font-semibold">Turnitin.com connection test</h3>
+      <p className="text-sm text-muted-foreground">
+        Check the direct API connection. Customer checks continue through Originality Reports.
+      </p>
+      <button
+        type="button"
+        onClick={handleTest}
+        disabled={testing}
+        className="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50"
+      >
+        {testing ? "Testing connection…" : "Test connection"}
+      </button>
+      <p role="status" className="text-sm text-muted-foreground">{message}</p>
+    </section>
+  );
 }
 
 function TurnitinOriginalitySessionTab() {

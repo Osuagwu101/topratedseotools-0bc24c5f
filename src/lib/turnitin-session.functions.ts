@@ -170,3 +170,48 @@ export const adminRevokeTurnitinOriginalitySession = createServerFn({
 
     return { ok: true, status: "revoked", updated_at: now };
   });
+
+export const adminTestTurnitinDirectConnection = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    await assertAdmin(context);
+    const tenant = process.env.TURNITIN_CORE_API_TENANT?.trim().toLowerCase();
+    const apiKey = process.env.TURNITIN_CORE_API_KEY?.trim();
+    if (!tenant || !apiKey) return { status: "not_configured" as const };
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.turnitin\.com$/.test(tenant)) {
+      return { status: "invalid_tenant" as const };
+    }
+
+    try {
+      const response = await fetch(`https://${tenant}/api/v1/features-enabled`, {
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${apiKey}`,
+          "X-Turnitin-Integration-Name": "TopRatedSEOTools",
+          "X-Turnitin-Integration-Version": "1.0",
+        },
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return { status: "http_error" as const, code: response.status };
+      }
+      const features: unknown = await response.json();
+      if (
+        typeof features !== "object" ||
+        features === null ||
+        !("tenant" in features) ||
+        typeof features.tenant !== "object" ||
+        features.tenant === null ||
+        !("require_eula" in features.tenant) ||
+        typeof features.tenant.require_eula !== "boolean"
+      ) {
+        return { status: "unexpected_response" as const };
+      }
+      return { status: "connected" as const, requiresEula: features.tenant.require_eula };
+    } catch {
+      return { status: "connection_failed" as const };
+    }
+  });
