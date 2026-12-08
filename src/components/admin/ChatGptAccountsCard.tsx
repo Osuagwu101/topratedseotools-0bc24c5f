@@ -30,6 +30,27 @@ export function ChatGptAccountsCard() {
     refetchInterval: query => query.state.data?.status === "pending" || !query.state.data ? 2000 : false,
   });
   const busy = actionBusy || !!activeOperation;
+  // Check each saved login once when the page opens, so a login ChatGPT has ended is shown at the top.
+  const [health, setHealth] = useState<Record<string, { ok: boolean; message: string }>>({});
+  const checked = useRef(false);
+  useEffect(() => {
+    if (checked.current || !data?.can_manage) return;
+    const stored = data.accounts.filter(a => a.configured).map(a => a.account_key as Account);
+    if (!stored.length) return;
+    checked.current = true;
+    void (async () => {
+      for (const account_key of stored) {
+        try {
+          const r = await adminVerifyChatGptAccount({ data: { account_key } });
+          setHealth(h => ({ ...h, [account_key]: { ok: r.ok, message: r.message } }));
+        } catch {
+          setHealth(h => ({ ...h, [account_key]: { ok: false, message: "Could not check this account." } }));
+        }
+      }
+      await qc.invalidateQueries({ queryKey: key });
+    })();
+  }, [data, qc]);
+  const failing = Object.entries(health).filter(([, v]) => !v.ok);
   async function refreshAccounts() {
     await qc.invalidateQueries({ queryKey: key });
     await qc.invalidateQueries({ queryKey: ["admin-chatgpt-authorized-session"] });
@@ -70,6 +91,7 @@ export function ChatGptAccountsCard() {
       } else {
         const result = await adminVerifyChatGptAccount({ data: { account_key, ...(sessions[account_key]?.trim() ? { session_data: sessions[account_key] } : {}) } });
         toast[result.ok ? "success" : "error"](result.message);
+        if (!sessions[account_key]?.trim()) setHealth(h => ({ ...h, [account_key]: { ok: result.ok, message: result.message } }));
         await refreshAccounts();
       }
     } catch (error) {
@@ -79,6 +101,9 @@ export function ChatGptAccountsCard() {
   }
   return <div className="space-y-4">
     <h3 className="font-semibold">ChatGPT proxy accounts</h3>
+    {failing.length ? <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+      Warning: ChatGPT is not accepting the saved login for {failing.map(([k]) => k.replace("account_", "Account ")).join(", ")}. Writers on {failing.length > 1 ? "those accounts" : "that account"} cannot use ChatGPT until you paste a fresh session and click Save / replace.
+    </div> : null}
     <p className="text-sm text-muted-foreground">Save each account's authorised session separately. Verify Account 2 and Account 3 before assigning writers. Refreshing or revoking one account affects its own launches. Sessions are encrypted and never displayed after saving.</p>
     {error ? <p role="alert">Could not load ChatGPT accounts.</p> : <div className="grid gap-4 lg:grid-cols-3">{data?.accounts.map(a => {
       const account = a.account_key as Account;

@@ -19,7 +19,7 @@ export function OneClickDeviceControlsCard({userId}:{userId:string}){
  {query.error&&<p role="alert">{(query.error as Error).message}</p>}
  {query.data?.map(row=><div key={row.tool} className="flex flex-wrap items-center gap-3 rounded border p-3">
  <div className="min-w-32"><strong>{names[row.tool]}</strong><p className="text-xs text-muted-foreground">{row.registered} registered · {row.status}</p></div>
- <label className="text-sm">Device limit<Input aria-label={names[row.tool]+" device limit"} type="number" min={1} max={10} className="w-24" value={limits[row.tool]??2} onChange={e=>setLimits(v=>({...v,[row.tool]:Number(e.target.value)}))}/></label>
+ <label className="text-sm">Device limit<Input aria-label={names[row.tool]+" device limit"} type="number" min={1} max={50} className="w-24" value={limits[row.tool]??2} onChange={e=>setLimits(v=>({...v,[row.tool]:Number(e.target.value)}))}/></label>
  <Button disabled={save.isPending||!Number.isInteger(limits[row.tool])||(limits[row.tool]??0)<1||(limits[row.tool]??11)>10} onClick={()=>save.mutate(row.tool)}>Save limit</Button>
  <Button variant="outline" disabled={reset.isPending} onClick={()=>{if(window.confirm("Clear this customer's "+names[row.tool]+" devices and reactivate only that tool?"))reset.mutate(row.tool);}}>Reset devices &amp; reactivate</Button>
  </div>)}
