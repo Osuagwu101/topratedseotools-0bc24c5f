@@ -23,6 +23,7 @@ import {
   submitOriginalityDocument,
   testStoredOriginalitySession,
 } from "@/lib/turnitin-originality.server";
+import { checkTurnsDetectBalance, downloadTurnsDetectReport, getTurnsDetectSubmissionStatus, submitTurnsDetectDocument, TurnsDetectAcceptanceUnknown, turnsDetectReadyForCustomerChecks } from "@/lib/turnsdetect-jobs.server";
 
 const SOURCE_BUCKET = "turnitin-source";
 const REPORT_BUCKET = "turnitin-reports";
@@ -185,8 +186,17 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
 
     // Fail before reserving a prepaid credit or opening a Postpaid job when the provider session is stale
     // or the prepaid master account has no upstream slots.
-    const upstream = await testStoredOriginalitySession(admin);
-    if (upstream.availableSlots != null && upstream.availableSlots <= 0) {
+    const { data: routing, error: routingError } = await admin.from("turnitin_routing_settings")
+      .select("provider").eq("id", "primary").single();
+    if (routingError) throw new Error("Turnitin routing is temporarily unavailable.");
+    const useTurnsDetect = routing.provider === "turnsdetect" && turnsDetectReadyForCustomerChecks();
+    if (useTurnsDetect && data.options.excludeSmallMatches && data.options.smallMatchMode === "percent") {
+      throw new Error("TurnsDetect supports small-match exclusions by word count. Select Words to continue.");
+    }
+    const availableSlots = useTurnsDetect
+      ? (await checkTurnsDetectBalance(admin)).aiPlagCredits
+      : (await testStoredOriginalitySession(admin)).availableSlots;
+    if (availableSlots != null && availableSlots <= 0) {
       throw new Error(
         "Turnitin checks are temporarily unavailable because the upstream check balance is empty.",
       );
@@ -208,6 +218,7 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
       source_storage_path: sourcePath,
       status: "uploading",
       upstream_upload_token: uploadToken,
+      upstream_provider: useTurnsDetect ? "turnsdetect" : "originality_report",
       exclude_bibliography: data.options.excludeBibliography,
       exclude_quotes: data.options.excludeQuotes,
       exclude_citations: data.options.excludeCitations,
@@ -292,7 +303,7 @@ export const cancelTurnitinUpload = createServerFn({ method: "POST" })
     const { data: job, error } = await admin
       .from("turnitin_jobs")
       .select(
-        "id, user_id, credit_state, upstream_submission_id, source_storage_path, status",
+        "id, user_id, credit_state, upstream_submission_id, source_storage_path, status, upstream_provider, turnsdetect_upload_claimed_at",
       )
       .eq("id", data.jobId)
       .eq("user_id", context.userId)
@@ -301,6 +312,13 @@ export const cancelTurnitinUpload = createServerFn({ method: "POST" })
     if (!job) throw new Error("Turnitin job not found.");
     if (job.upstream_submission_id || job.credit_state === "consumed") {
       throw new Error("This check was already accepted and can no longer be cancelled.");
+    }
+
+    if (job.upstream_provider === "turnsdetect") {
+      const { data: cancelled, error: cancelError } = await admin.from("turnitin_jobs")
+        .update({ status: "failed" }).eq("id", job.id).eq("user_id", context.userId)
+        .eq("status", "uploading").is("turnsdetect_upload_claimed_at", null).select("id").maybeSingle();
+      if (cancelError || !cancelled) throw new Error("This TurnsDetect check has already started or was cancelled.");
     }
 
     if (job.credit_state === "reserved") {
@@ -388,6 +406,11 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
       throw new Error("Turnitin job is incomplete.");
     }
 
+    const useTurnsDetect = job.upstream_provider === "turnsdetect";
+    if (useTurnsDetect && (job.turnsdetect_upload_claimed_at || job.status !== "uploading")) {
+      throw new TurnsDetectAcceptanceUnknown();
+    }
+
     const { data: sourceBlob, error: downloadError } = await admin.storage
       .from(SOURCE_BUCKET)
       .download(job.source_storage_path);
@@ -408,8 +431,17 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
 
     const bytes = new Uint8Array(await sourceBlob.arrayBuffer());
 
+    if (useTurnsDetect) {
+      const { data: claim, error: claimError } = await admin.from("turnitin_jobs")
+        .update({ turnsdetect_upload_claimed_at: new Date().toISOString() })
+        .eq("id", job.id).eq("user_id", context.userId).eq("status", "uploading")
+        .is("turnsdetect_upload_claimed_at", null).select("id").maybeSingle();
+      if (claimError || !claim) throw new TurnsDetectAcceptanceUnknown();
+    }
+
     try {
-      const result = await submitOriginalityDocument(admin, {
+      const submit = useTurnsDetect ? submitTurnsDetectDocument : submitOriginalityDocument;
+      const result = await submit(admin, {
         filename: String(job.original_filename),
         mimeType: String(job.mime_type),
         bytes,
@@ -448,7 +480,10 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
         })
         .eq("id", job.id)
         .eq("user_id", context.userId);
-      if (acceptanceError) throw new Error(acceptanceError.message);
+      if (acceptanceError) {
+        if (useTurnsDetect) throw new TurnsDetectAcceptanceUnknown();
+        throw new Error(acceptanceError.message);
+      }
 
       if (job.billing_mode === "postpaid") {
         const { error: chargeError } = await admin.rpc(
@@ -496,6 +531,10 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
         status: "queued" as const,
       };
     } catch (error) {
+      if (error instanceof TurnsDetectAcceptanceUnknown) {
+        await admin.from("turnitin_jobs").update({ upstream_last_error: error.message }).eq("id", job.id);
+        throw error;
+      }
       // A network failure after all same-token retries is ambiguous: the
       // provider may have accepted the request but the response was lost.
       // Preserve both the source file and reserved credit so a retry reuses
@@ -570,10 +609,12 @@ async function storeReport(
   submissionId: string,
   type: "similarity" | "ai",
   score: number | null,
+  useTurnsDetect: boolean,
 ) {
   const path = `${userId}/${jobId}/${type}.pdf`;
   try {
-    const bytes = await downloadOriginalityReport(
+    const download = useTurnsDetect ? downloadTurnsDetectReport : downloadOriginalityReport;
+    const bytes = await download(
       admin,
       submissionId,
       type,
@@ -633,7 +674,9 @@ async function syncOneJob(admin: any, userId: string, job: any) {
 
   const now = new Date().toISOString();
   try {
-    const upstream = await getOriginalitySubmissionStatus(
+    const useTurnsDetect = job.upstream_provider === "turnsdetect";
+    const getStatus = useTurnsDetect ? getTurnsDetectSubmissionStatus : getOriginalitySubmissionStatus;
+    const upstream = await getStatus(
       admin,
       String(job.upstream_submission_id),
     );
@@ -666,9 +709,9 @@ async function syncOneJob(admin: any, userId: string, job: any) {
         : aiUnavailableReason;
 
     if (upstream.status === "failed") {
-      const failureReason =
-        upstream.refundReason ||
-        "Originality Reports marked the accepted job as failed.";
+      const failureReason = upstream.refundReason || (useTurnsDetect
+        ? "TurnsDetect marked the accepted job as failed."
+        : "Originality Reports marked the accepted job as failed.");
 
       if (job.billing_mode === "postpaid") {
         const { error: voidError } = await admin.rpc(
@@ -706,8 +749,7 @@ async function syncOneJob(admin: any, userId: string, job: any) {
           failed_at: now,
           failure_code: "UPSTREAM_FAILED",
           failure_message:
-            upstream.refundReason ||
-            "Originality Reports marked this check as failed.",
+            failureReason,
           upstream_last_checked_at: now,
           upstream_sync_attempts: Number(job.upstream_sync_attempts ?? 0) + 1,
           upstream_last_error: null,
@@ -741,6 +783,7 @@ async function syncOneJob(admin: any, userId: string, job: any) {
         String(job.upstream_submission_id),
         "similarity",
         upstream.similarityPercentage,
+        useTurnsDetect,
       );
     }
 
@@ -773,6 +816,7 @@ async function syncOneJob(admin: any, userId: string, job: any) {
         String(job.upstream_submission_id),
         "ai",
         upstream.aiPercentage,
+        useTurnsDetect,
       );
     }
 
@@ -845,7 +889,7 @@ export const retryTurnitinJob = createServerFn({ method: "POST" })
     const admin = await adminClient();
     const { data: job, error } = await admin
       .from("turnitin_jobs")
-      .select("id, user_id, status, credit_state, billing_mode, upstream_submission_id")
+      .select("id, user_id, status, credit_state, billing_mode, upstream_submission_id, upstream_provider")
       .eq("id", data.jobId)
       .eq("user_id", context.userId)
       .maybeSingle();
