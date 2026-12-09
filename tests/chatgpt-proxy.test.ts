@@ -358,6 +358,10 @@ assert(
     headers: {
       authorization: "Bearer test-access-token",
       "oai-device-id": "dev-1",
+      "user-agent": "WriterBrowser/1",
+      "sec-ch-ua": '"WriterBrowser";v="1"',
+      "sec-ch-ua-mobile": "?1",
+      "sec-ch-ua-platform": '"Android"',
       "chatgpt-project-id": "g-p-"+"a".repeat(32),
       "chatgpt-conv-owner-id": "user-owner",
       "oai-client-version": "prod-abc",
@@ -369,7 +373,11 @@ assert(
   });
   const up = upstreamHeaders(req, "__Secure-next-auth.session-token=abc");
   assert(up.get("authorization") === "Bearer test-access-token", "forwards ChatGPT bearer token to chatgpt.com");
-  assert(up.get("oai-device-id") === "dev-1" && up.get("oai-client-version") === "prod-abc", "forwards oai-* client headers");
+  assert(up.get("oai-device-id") === null && up.get("oai-client-version") === "prod-abc", "excludes writer device ID while preserving app version");
+  for (const name of ["user-agent", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"]) {
+    assert(up.get(name) === null && upstreamHeaders(req, "", "https://cdn.oaistatic.com", false).get(name) === null, `never forwards writer ${name} to first-party or asset hosts`);
+  }
+  assert(!isForwardedChatGPTClientHeader("OAI-Device-ID"), "device ID exclusion is case-insensitive");
   assert(up.get("openai-sentinel-chat-requirements-token") === "req-1" && up.get("openai-sentinel-proof-token") === "proof-1", "forwards sentinel headers");
   assert(up.get("chatgpt-project-id") === "g-p-"+"a".repeat(32) && up.get("chatgpt-conv-owner-id") === "user-owner", "preserves shared project context");
   assert(up.get("cookie") === "__Secure-next-auth.session-token=abc", "never forwards the browser's own cookies");

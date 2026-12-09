@@ -858,6 +858,7 @@ const CHATGPT_FORWARDED_HEADER_PREFIXES = ["oai-", "openai-sentinel-", "x-openai
 
 export function isForwardedChatGPTClientHeader(name: string) {
   const lower = name.toLowerCase();
+  if (lower === "oai-device-id") return false;
   return (
     lower === "authorization" ||
     lower === "chatgpt-project-id" ||
@@ -867,9 +868,9 @@ export function isForwardedChatGPTClientHeader(name: string) {
 }
 
 /**
- * Optional "one steady device" mode (CHATGPT_FIXED_IDENTITY=1). Instead of copying each
- * writer's own browser details to ChatGPT, always present the same browser identity and the
- * device id saved in the shared login. Off by default so behaviour is unchanged until enabled.
+ * Legacy identity helper retained for compatibility with existing imports.
+ * upstreamHeaders deliberately does not call it: writer device metadata is omitted,
+ * and no replacement browser or device identity is added by this helper.
  */
 export function applyFixedChatGptIdentity(
   h: Headers,
@@ -917,9 +918,6 @@ export function upstreamHeaders(
     "next-url",
     "purpose",
     "x-nextjs-data",
-    "sec-ch-ua",
-    "sec-ch-ua-mobile",
-    "sec-ch-ua-platform",
     "sec-fetch-dest",
     "sec-fetch-mode",
     "sec-fetch-site",
@@ -938,8 +936,6 @@ export function upstreamHeaders(
     }
   }
 
-  const userAgent = request.headers.get("user-agent");
-  if (userAgent) h.set("User-Agent", userAgent);
   if (!h.has("Accept-Language")) h.set("Accept-Language", "en-US,en;q=0.9");
   h.set("Accept-Encoding", "identity");
   h.set("Origin", targetOrigin);
@@ -969,7 +965,7 @@ export function upstreamHeaders(
     }
   }
   h.set("Referer", referer);
-  applyFixedChatGptIdentity(h, cookieHeader, targetOrigin);
+  // Writer device metadata stays inside TopRated. Do not substitute another device identity.
   if (includeMasterCookie) h.set("Cookie", cookieHeader);
   return h;
 }
