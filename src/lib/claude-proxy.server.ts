@@ -3,7 +3,7 @@ import { getStealthWriterUserLabel } from "./stealthwriter-controls.server";
 import { validateClaudeToolApproval } from "./claude-tool-approval-policy";
 import {assignedClaudeAccount,requireClaudeAccount} from "./claude-accounts.server";
 import {claudeSessionMatchesAccount,type ClaudeProviderAccountKey} from "./claude-account-policy";
-import {inspectClaudeWriterRpc,sanitizeClaudeBootstrap,filterClaudeWriterHistory,claudeWriterReferences,claudeUploadedFileIds,isolateClaudeWriterPayload,withoutBlockedConnectors,withoutBlockedConnectorEvents,BLOCKED_CONNECTOR_RE,blockedConnectorIds,filterClaudeArtifactList,requestUsesBlockedConnector} from "@/lib/claude-writer-policy";
+import {inspectClaudeWriterRpc,sanitizeClaudeBootstrap,sanitizeClaudeAccountProfile,filterClaudeWriterHistory,claudeWriterReferences,claudeUploadedFileIds,isolateClaudeWriterPayload,withoutBlockedConnectors,withoutBlockedConnectorEvents,BLOCKED_CONNECTOR_RE,blockedConnectorIds,filterClaudeArtifactList,requestUsesBlockedConnector} from "@/lib/claude-writer-policy";
 import {getClaudeUsage,reserveClaudeMessage,releaseClaudeMessage} from "@/lib/claude-controls.server";
 import {fetchClaudeProvider,claudeSharedBrowserTransport,claudeBrowserTransportEnabled} from "@/lib/claude-browser-fetch.server";
 import {claudeBrowserRoutePolicy} from "@/lib/claude-browser-route-policy";
@@ -801,6 +801,7 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
       if (createId && upstream.ok && payload?.uuid !== createId)
         return plain(502, "Claude conversation could not be verified (CL-06).");
       if(route.kind==="bootstrap")payload=applyClaudeWriterBootstrapDefaults(sanitizeClaudeBootstrap(payload));
+      if(route.kind==="bootstrap"&&/\/(?:api|edge-api)\/account_profile$/.test(url.pathname))payload=sanitizeClaudeAccountProfile(payload);
       if(route.kind==="artifact_list"){
         const { data, error } = await (supabaseAdmin as any).from("claude_conversation_owners").select("conversation_id").eq("user_id", writer).eq("provider_account_key",account);
         if (error) return plain(503, "Could not load your files");

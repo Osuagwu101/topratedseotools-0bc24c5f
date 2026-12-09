@@ -76,6 +76,17 @@ export function sanitizeClaudeBootstrap(value:any):any{
  }
  return out;
 }
+/** The shared account's contact details never reach writers through the profile lookup. */
+export function sanitizeClaudeAccountProfile(value:any,depth=0):any{
+ if(depth>32||!value||typeof value!=="object")return value;
+ if(Array.isArray(value))return value.map((v)=>sanitizeClaudeAccountProfile(v,depth+1));
+ const out:any={};
+ for(const [key,item] of Object.entries(value)){
+  if(/(?:^|_)(?:email|phone|mobile)(?:_|$)/i.test(key)){out[key]=typeof item==="string"?"":item===null?null:typeof item==="object"?{}:item;continue;}
+  out[key]=sanitizeClaudeAccountProfile(item,depth+1);
+ }
+ return out;
+}
 export function filterClaudeWriterHistory(payload:any,ids:Set<string>){
  const filter=(rows:any[])=>rows.filter(r=>r&&typeof r.uuid==="string"&&ids.has(r.uuid.toLowerCase()));
  if(Array.isArray(payload))return filter(payload);

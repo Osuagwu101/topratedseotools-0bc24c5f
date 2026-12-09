@@ -68,6 +68,9 @@ export function claudeRoutePolicy(method: string, pathname: string): ClaudeRoute
     return { kind: "asset" };
   if (m === "GET" && ["/api/organizations", "/api/account"].includes(p))
     return { kind: "bootstrap" };
+  // Claude's web app of 9 Dec 2026 loads the signed-in profile from here before it draws the chat area.
+  // Served as bootstrap, so it is sanitised like /api/account, and contact details are blanked in the proxy.
+  if (m === "GET" && p === "/api/account_profile") return { kind: "bootstrap" };
   const fileRoute = claudeFileRoutePolicy(m, p);
   if (fileRoute) return fileRoute;
   // Artifact viewer frame: type catalogue and the per-org artifact list (filtered to the writer's chats).
@@ -80,7 +83,7 @@ export function claudeRoutePolicy(method: string, pathname: string): ClaudeRoute
   const org = p.match(new RegExp(`^/api/organizations/(${UUID})(/.*)?$`, "i"));
   if (!org) return null;
   const suffix = org[2] ?? "";
-  if (m === "GET" && ["", "/models", "/model_configs", "/rate_limit"].includes(suffix))
+  if (m === "GET" && ["", "/models", "/model_configs", "/rate_limit", "/experiences/claude_web"].includes(suffix))
     return { kind: "bootstrap", org: org[1].toLowerCase() };
   if (suffix === "/chat_conversations") {
     if (m === "GET") return { kind: "list", org: org[1].toLowerCase() };
