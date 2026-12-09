@@ -36,12 +36,11 @@ try{
  const html=await Promise.all(pages.map(p=>p.text()));
  assert(html.every(t=>t.includes("removeItem('trstChatGptAccount')")));
  assert(html.every(t=>!t.includes("localStorage.setItem")), "Do not persist a writer-derived marker");
- const resetting=req(0);resetting.headers.append("Cookie","trst_cg_storage_reset=1");
- // Headers.append joins Cookie with a comma, so supply the actual cookie syntax.
+ const resetting=req(0);
  resetting.headers.set("Cookie",req(0).headers.get("Cookie")+"; trst_cg_storage_reset=1");
  const resetPage=await handle(resetting);const resetHtml=await resetPage.text();
  const cleared:string[]=[];
- vm.runInNewContext(resetHtml.match(/<script>([\\s\\S]*?)<\\/script>/)![1],{localStorage:{clear(){cleared.push("local")}},sessionStorage:{clear(){cleared.push("session")}}});
+ vm.runInNewContext(resetHtml.split("<script>")[1].split("</script>")[0],{localStorage:{clear(){cleared.push("local")}},sessionStorage:{clear(){cleared.push("session")}}});
  assert.deepEqual(cleared,["local","session"]);
  assert.match(resetPage.headers.get("set-cookie")??"",/trst_cg_storage_reset=;.*Max-Age=0/);
  assert(calls.some(c=>c.account===1&&c.auth==="Bearer server-token-account-1"));assert(calls.some(c=>c.account===2&&c.auth==="Bearer server-token-account-2"));assert(!calls.some(c=>c.auth==="Bearer forged-client-token"));
