@@ -49,37 +49,39 @@ export function bootstrapPrelude(user){
  document.addEventListener('click',e=>{const target=e.target.closest('button,a,[role="button"]');if(target&&/^(Citation Generator|Plagiarism Checker)$/.test(target.innerText.trim())){e.preventDefault();e.stopImmediatePropagation();alert('This tool is temporarily unavailable. Please contact Admin and mention reference QB-03.');return;}if(target&&target.innerText.trim()==='History'){e.preventDefault();e.stopImmediatePropagation();window.__trstOpenHistory?.();return;}if(target&&/^(Projects|Settings|Apps and Extensions)$/.test(target.innerText.trim())){e.preventDefault();e.stopImmediatePropagation();}},true);
  const editorReady=${isQuillBotEditorReady.toString()};
  const ready=()=>{
-  const loader=document.createElement('div');
-  loader.id='trst-qb-loader';
-  loader.style.cssText='position:fixed;inset:0;background:#f6fbf7;z-index:2147483646;display:grid;place-items:center;font:17px Arial;color:#185629';
-  loader.textContent='Opening your QuillBot workspace...';
-  loader.setAttribute('role','status');
-  document.body.append(loader);
-  let previous=null,stable=0;
-  const watch=setInterval(()=>{
-   const editors=document.querySelectorAll('#paraphraser-input-box,#aidr-input-editor,main [contenteditable="true"],main textarea,[role="main"] [contenteditable="true"],[role="main"] textarea,textarea[placeholder],[contenteditable="true"][role="textbox"]');
-   const editor=Array.from(editors).find(node=>editorReady(window.__trstQbAuthReady,node));
-   stable=editor&&editor===previous?stable+1:0;
-   previous=editor;
-   if(stable<3)return;
-   clearInterval(watch);
-   clearTimeout(deadline);
-   loader.remove();
-   window.__trstQbUiReady=true;
-  },100);
-  const deadline=setTimeout(()=>{
-   if(!loader.isConnected)return;
-   clearInterval(watch);
-   const message=document.createElement('div');
-   message.style.cssText='max-width:32rem;padding:1.5rem;text-align:center';
-   const heading=document.createElement('p');
-   heading.textContent='QuillBot could not open this tool. Try again or choose another tool.';
-   const retry=document.createElement('button');
-   retry.type='button';retry.textContent='Retry';retry.onclick=()=>location.reload();
-   const back=document.createElement('a');
-   back.href='/';back.textContent='Back to workspace';back.style.marginLeft='1rem';
-   message.append(heading,retry,back);loader.replaceChildren(message);
-  },20000);
+  if (logical(location.href) !== '/') {
+   const loader=document.createElement('div');
+   loader.id='trst-qb-loader';
+   loader.style.cssText='position:fixed;inset:0;background:#f6fbf7;z-index:2147483646;display:grid;place-items:center;font:17px Arial;color:#185629';
+   loader.textContent='Opening your QuillBot workspace...';
+   loader.setAttribute('role','status');
+   document.body.append(loader);
+   let previous=null,stable=0;
+   const watch=setInterval(()=>{
+    const editors=document.querySelectorAll('#paraphraser-input-box,#aidr-input-editor,main [contenteditable="true"],main textarea,[role="main"] [contenteditable="true"],[role="main"] textarea,textarea[placeholder],[contenteditable="true"][role="textbox"]');
+    const editor=Array.from(editors).find(node=>editorReady(window.__trstQbAuthReady,node));
+    stable=editor&&editor===previous?stable+1:0;
+    previous=editor;
+    if(stable<3)return;
+    clearInterval(watch);
+    clearTimeout(deadline);
+    loader.remove();
+    window.__trstQbUiReady=true;
+   },100);
+   const deadline=setTimeout(()=>{
+    if(!loader.isConnected)return;
+    clearInterval(watch);
+    const message=document.createElement('div');
+    message.style.cssText='max-width:32rem;padding:1.5rem;text-align:center';
+    const heading=document.createElement('p');
+    heading.textContent='QuillBot could not open this tool. Try again or choose another tool.';
+    const retry=document.createElement('button');
+    retry.type='button';retry.textContent='Retry';retry.onclick=()=>location.reload();
+    const back=document.createElement('a');
+    back.href='/';back.textContent='Back to workspace';back.style.marginLeft='1rem';
+    message.append(heading,retry,back);loader.replaceChildren(message);
+   },20000);
+  }
   const badge=document.createElement('div');badge.style.cssText='position:fixed;bottom:12px;right:12px;background:#fff;border:1px solid #1b5e20;border-radius:10px;padding:12px;z-index:2147483647;font:13px Arial;color:#123';document.body.append(badge);const history=document.createElement('button');history.textContent='My history';history.style.cssText='position:fixed;bottom:66px;right:12px;z-index:2147483645;padding:8px 14px;background:#175f34;color:white;border:0;border-radius:8px;cursor:pointer';history.onclick=openHistory;document.body.append(history);
   const workspace=document.createElement('a');
   workspace.href='/';workspace.textContent='Workspace';

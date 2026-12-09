@@ -94,3 +94,17 @@ test("HEAD edge challenge has no response body", async () => {
   assert.equal(r.status, 403);
   assert.equal(await r.text(), "");
 });
+
+test("dedicated workspace can serve the native QuillBot homepage at root", async () => {
+  const targets: string[] = [];
+  const fetchUpstream: typeof fetch = async (url) => {
+    targets.push(String(url));
+    return new Response('<html><head></head><body><a href="/summarize">Summarizer</a></body></html>', {
+      headers: { "content-type": "text/html" },
+    });
+  };
+  const native = await proxyQuillBotRequest(req("/"), state, fetchUpstream, undefined, { rootPath: "/" });
+  assert.match(await native.text(), /href="\/__qbtest\/summarize"/);
+  await proxyQuillBotRequest(req("/"), state, fetchUpstream);
+  assert.deepEqual(targets, ["https://quillbot.com/", "https://quillbot.com/paraphrasing-tool"]);
+});

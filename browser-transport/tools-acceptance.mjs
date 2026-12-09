@@ -40,7 +40,8 @@ try{
   sessions.push({userId:id.userId,launchHeaders});await fresh(i);
   const workspace=await request('/',{headers:{cookie:sessions[i].cookie}});
   assert.equal(workspace.r.status,200);
-  assert.match(workspace.text,/QuillBot Workspace/);
+  assert.match(workspace.text,/__trst\/bootstrap\.js/);
+  assert.doesNotMatch(workspace.text,/__trst\/workspace-editor\.js/);
   const state=await request('/__trst/auth-state',{headers:headers(sessions[i])});assert.equal(state.r.status,200);assert.equal(state.json().uid,id.userId);assert.equal(state.json().premium,true);
  }
  pass('two independent writers have Premium access');

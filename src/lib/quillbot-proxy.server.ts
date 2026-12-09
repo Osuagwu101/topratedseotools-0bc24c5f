@@ -114,10 +114,10 @@ export function extractQuillBotAuthRotation(path: string, response: string, curr
   return { changed: valid && token !== current.useridtoken, plaintext: normaliseQuillBotSession(JSON.stringify(next)) };
 }
 export const quillBotResponseHeaders = (type = "text/plain; charset=utf-8") => new Headers({ "content-type": type, "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "x-robots-tag": "noindex, nofollow, noarchive" });
-export async function proxyQuillBotRequest(request: Request, state: QuillBotState, fetchUpstream: typeof fetch = fetch, rotate?: (plaintext: string) => Promise<void>) {
+export async function proxyQuillBotRequest(request: Request, state: QuillBotState, fetchUpstream: typeof fetch = fetch, rotate?: (plaintext: string) => Promise<void>, { rootPath = "/paraphrasing-tool" } = {}) {
   const url = new URL(request.url);
-  const suffix = url.pathname.slice(QUILLBOT_TEST_PROXY_BASE.length) || "/paraphrasing-tool";
-  const target = resolveQuillBotUpstreamPath(suffix === "/" ? "/paraphrasing-tool" : suffix);
+  const suffix = url.pathname.slice(QUILLBOT_TEST_PROXY_BASE.length) || "/";
+  const target = resolveQuillBotUpstreamPath(suffix === "/" ? rootPath : suffix);
   if (!target) return new Response("QuillBot account action or host is disabled.", { status: 403, headers: quillBotResponseHeaders() });
   target.search = url.search;
   if (!["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].includes(request.method)) return new Response("Method not allowed", { status: 405, headers: quillBotResponseHeaders() });
