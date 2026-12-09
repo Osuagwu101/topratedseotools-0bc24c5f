@@ -29,6 +29,20 @@ const cdn = new Headers();
 applyFixedChatGptIdentity(cdn, cookie, "https://cdn.oaistatic.com", { CHATGPT_FIXED_IDENTITY: "1" });
 assert.equal(cdn.get("oai-device-id"), null);
 
-// default path through upstreamHeaders unchanged
-assert.equal(upstreamHeaders(writer, cookie).get("User-Agent"), "WriterBrowser/1");
+// The proxy omits writer metadata regardless of the legacy identity setting.
+const previousIdentitySetting = process.env.CHATGPT_FIXED_IDENTITY;
+try {
+  for (const setting of ["0", "1"]) {
+    process.env.CHATGPT_FIXED_IDENTITY = setting;
+    for (const origin of ["https://chatgpt.com", "https://cdn.oaistatic.com"]) {
+      const headers = upstreamHeaders(writer, cookie, origin, origin === "https://chatgpt.com");
+      for (const name of ["User-Agent", "oai-device-id", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"]) {
+        assert.equal(headers.get(name), null, name + " must stay private");
+      }
+    }
+  }
+} finally {
+  if (previousIdentitySetting === undefined) delete process.env.CHATGPT_FIXED_IDENTITY;
+  else process.env.CHATGPT_FIXED_IDENTITY = previousIdentitySetting;
+}
 console.log("chatgpt-fixed-identity ok");
