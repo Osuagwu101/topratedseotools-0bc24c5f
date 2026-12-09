@@ -87,6 +87,8 @@ import {
 import {
   adminGetTurnitinOriginalitySessionStatus,
   adminGetTurnsDetectTokenStatus,
+  adminGetTurnitinRouting,
+  adminSetTurnitinRouting,
   adminSaveTurnsDetectToken,
   adminTestTurnsDetectToken,
   adminRevokeTurnsDetectToken,
@@ -335,6 +337,7 @@ function AdminToolPage() {
             <div className="space-y-4">
               <TurnitinOriginalitySessionTab />
               <TurnsDetectSessionCard />
+              <TurnitinRoutingCard />
             </div>
           )}
           {tab === "credentials" && <CredentialsTab tool={tool} />}
@@ -677,6 +680,54 @@ function formatTurnitinOriginalitySessionTime(value: string | null) {
   return value
     ? new Date(value).toISOString().replace("T", " ").replace(".000Z", " UTC")
     : "Never";
+}
+
+function TurnitinRoutingCard() {
+  const { data: permissions } = useSuspenseQuery(turnitinOriginalitySessionQuery);
+  const queryClient = useQueryClient();
+  const routing = useQuery({ queryKey: ["admin-turnitin-routing"], queryFn: () => adminGetTurnitinRouting() });
+  const setRouting = useServerFn(adminSetTurnitinRouting);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+
+  async function changeProvider(provider: "originality_report" | "turnsdetect") {
+    setSaving(true);
+    setMessage("");
+    try {
+      await setRouting({ data: { provider } });
+      await queryClient.invalidateQueries({ queryKey: ["admin-turnitin-routing"] });
+      setMessage("Routing updated for new checks.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not update routing.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="space-y-3 rounded-xl border border-border bg-card p-5">
+      <h3 className="font-semibold">Provider for new Turnitin checks</h3>
+      <p className="text-sm text-muted-foreground">Checks already started stay with their assigned provider.</p>
+      {routing.data ? (
+        <label className="block space-y-2 text-sm">
+          <span>Active provider</span>
+          <select
+            className="block w-full max-w-xs rounded-lg border border-border bg-background p-2"
+            value={routing.data.provider}
+            disabled={saving || !permissions.can_manage}
+            onChange={(event) => void changeProvider(event.target.value === "turnsdetect" ? "turnsdetect" : "originality_report")}
+          >
+            <option value="originality_report">Originality.report</option>
+            <option value="turnsdetect" disabled={!routing.data.turnsDetectReady}>TurnsDetect</option>
+          </select>
+        </label>
+      ) : <p className="text-sm">{routing.isError ? "Could not load routing." : "Loading routing…"}</p>}
+      {routing.data && !routing.data.turnsDetectReady && (
+        <p className="text-sm text-muted-foreground">TurnsDetect is awaiting verification for customer submissions.</p>
+      )}
+      <p role="status" className="text-sm">{message}</p>
+    </section>
+  );
 }
 
 function TurnsDetectSessionCard() {
