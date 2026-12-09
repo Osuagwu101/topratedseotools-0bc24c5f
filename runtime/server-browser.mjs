@@ -1,4 +1,4 @@
-import { workspacePage, workspaceError, withinWorkspaceDeadline } from './workspace.mjs';
+import { workspacePage, workspaceError, withinWorkspaceDeadline, toolPage } from './workspace.mjs';
 import {createHash} from 'node:crypto';
 import {adaptClient,CLIENT_AUTH_PATH} from '../browser-transport/client-auth-adapter.mjs';
 import {bootstrapPrelude} from '../browser-transport/writer-bootstrap.mjs';
@@ -88,6 +88,22 @@ async function handle(request) {
       return writer ? workspacePage() : workspaceError(401);
     } catch {
       return workspaceError(503, true);
+    }
+  }
+  if (request.method === "GET" || request.method === "HEAD") {
+    if (path === "/__trst/workspace-editor.js") {
+      return new Response(
+        fs.readFileSync(new URL("./workspace-editor.js", import.meta.url)),
+        { headers: quillBotResponseHeaders("application/javascript") },
+      );
+    }
+    const editor = toolPage(path);
+    if (editor) {
+      try {
+        return await withinWorkspaceDeadline(launch.require(request)) ? editor : workspaceError(401);
+      } catch {
+        return workspaceError(503);
+      }
     }
   }
   if(path === "/__trst/internal/verify" && request.method === "POST"){if(request.headers.get("authorization") !== "Bearer "+key)return new Response("Forbidden",{status:403});accountCached=null;try{await assignedAccount();return Response.json({ok:true});}catch{return new Response("Connection could not be verified",{status:503});}}

@@ -5,7 +5,7 @@ const tools = [
   ["Summarizer", "/summarize", "Condense text into its main points."],
 ];
 
-function page(content, status = 200) {
+function page(content, status = 200, editor = false) {
   return new Response(`<!doctype html>
 <html lang="en">
 <head>
@@ -27,11 +27,19 @@ function page(content, status = 200) {
   nav a:hover { border-color:#25805a; background:#edf6ee }
   nav strong { display:block; font-size:1.15rem; margin-bottom:.35rem }
   nav span { color:#364b3c }
+  textarea, output, .result { display:block; width:100%; background:white; border:1px solid #d7e1d9; border-radius:.5rem; padding:1rem; font:inherit; white-space:pre-wrap }
+  textarea { min-height:10rem }
+  button { background:#175536; color:white; border:0; border-radius:.45rem; padding:.65rem 1rem; font:inherit; cursor:pointer }
+  button:disabled { opacity:.55; cursor:wait }
+  [hidden] { display:none }
+  .editor-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.75rem; margin:1rem 0 }
+  .card { padding:1rem; background:#fff; border:1px solid #d7e1d9; border-radius:.5rem; margin:1rem 0 }
+  .card p { white-space:pre-wrap; overflow-wrap:anywhere }
 </style>
 </head>
 <body>
 <header><div class="bar"><strong>TopRated SEO Tools</strong><a href="${dashboard}">Writer dashboard</a></div></header>
-<main><h1>QuillBot Workspace</h1>${content}</main>
+<main><h1>QuillBot Workspace</h1>${content}</main>${editor ? '<script src="/__trst/workspace-editor.js" defer></script>' : ""}
 </body></html>`, {
     status,
     headers: {
@@ -40,7 +48,7 @@ function page(content, status = 200) {
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
       "x-robots-tag": "noindex, nofollow, noarchive",
-      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'" + (editor ? "; script-src 'self'; connect-src 'self'; form-action 'none'" : ""),
     },
   });
 }
@@ -49,6 +57,27 @@ export function workspacePage() {
   const links = tools.map(([name, path, description]) =>
     `<a href="${path}"><strong>${name}</strong><span>${description}</span></a>`).join("");
   return page(`<nav aria-label="QuillBot tools">${links}</nav>`);
+}
+
+export function toolPage(path) {
+  const tool = tools.find(([, url]) => url === path);
+  if (!tool) return null;
+  const [name] = tool;
+  const labels = { Paraphraser: "Paraphrase", "AI Detector": "Check text", Summarizer: "Summarize" };
+  return page(`<p><a href="/">All tools</a></p>
+    <h2>${name}</h2>
+    <form data-tool="${name}">
+      <label for="writing-input">Enter your text</label>
+      <textarea id="writing-input" maxlength="5000" required></textarea>
+      <div class="editor-actions"><button type="submit" disabled>${labels[name]}</button>
+      <button type="button" id="retry" hidden>Retry</button></div>
+      <p id="tool-status" role="status"></p>
+    </form>
+    <output id="writing-output" for="writing-input" hidden></output>
+    <section aria-label="Writer history">
+      <div class="editor-actions"><button id="history" type="button">My history</button></div>
+      <div id="history-results" aria-live="polite"></div>
+    </section>`, 200, true);
 }
 
 export function workspaceError(status, retry = false) {
