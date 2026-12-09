@@ -189,7 +189,10 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
     const { data: routing, error: routingError } = await admin.from("turnitin_routing_settings")
       .select("provider").eq("id", "primary").single();
     if (routingError) throw new Error("Turnitin routing is temporarily unavailable.");
-    const useTurnsDetect = routing.provider === "turnsdetect" && turnsDetectReadyForCustomerChecks();
+    const useTurnsDetect = routing.provider === "turnsdetect";
+    if (useTurnsDetect && !turnsDetectReadyForCustomerChecks()) {
+      throw new Error("TurnsDetect routing is paused. Contact Admin to switch the provider.");
+    }
     if (useTurnsDetect && data.options.excludeSmallMatches && data.options.smallMatchMode === "percent") {
       throw new Error("TurnsDetect supports small-match exclusions by word count. Select Words to continue.");
     }
@@ -411,6 +414,14 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
       throw new TurnsDetectAcceptanceUnknown();
     }
 
+    if (useTurnsDetect) {
+      const { data: claim, error: claimError } = await admin.from("turnitin_jobs")
+        .update({ turnsdetect_upload_claimed_at: new Date().toISOString() })
+        .eq("id", job.id).eq("user_id", context.userId).eq("status", "uploading")
+        .is("turnsdetect_upload_claimed_at", null).select("id").maybeSingle();
+      if (claimError || !claim) throw new TurnsDetectAcceptanceUnknown();
+    }
+
     const { data: sourceBlob, error: downloadError } = await admin.storage
       .from(SOURCE_BUCKET)
       .download(job.source_storage_path);
@@ -430,14 +441,6 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
     }
 
     const bytes = new Uint8Array(await sourceBlob.arrayBuffer());
-
-    if (useTurnsDetect) {
-      const { data: claim, error: claimError } = await admin.from("turnitin_jobs")
-        .update({ turnsdetect_upload_claimed_at: new Date().toISOString() })
-        .eq("id", job.id).eq("user_id", context.userId).eq("status", "uploading")
-        .is("turnsdetect_upload_claimed_at", null).select("id").maybeSingle();
-      if (claimError || !claim) throw new TurnsDetectAcceptanceUnknown();
-    }
 
     try {
       const submit = useTurnsDetect ? submitTurnsDetectDocument : submitOriginalityDocument;
