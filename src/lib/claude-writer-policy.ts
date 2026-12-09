@@ -22,8 +22,13 @@ export function inspectClaudeWriterRpc(path:string,body:Uint8Array,contentType:s
   if(!contentType.startsWith("application/connect+proto")||body.length<5||body[0]!==0)throw Error("Invalid stream frame");
   const length=new DataView(body.buffer,body.byteOffset,body.byteLength).getUint32(1);
   if(length!==body.length-5)throw Error("Invalid stream frame");
-  const fields=readClaudeProto(body.subarray(5));allow(fields,[1,2,3,4,5,6,8]);
-  return {conversation:uuid(one(fields,1)),messageId:undefined,kind:"read" as const,model:undefined as string|undefined};
+  const fields=readClaudeProto(body.subarray(5));allow(fields,[1,2,3,4,5,6,8,15]);
+  return {conversation:uuid(one(fields,1)) as string|undefined,messageId:undefined,kind:"read" as const,model:undefined as string|undefined};
+ }
+ if(path.endsWith("/GetNewConversationDefaults")){
+  if(contentType.split(";")[0]!=="application/proto"||body.length>4096)throw Error("Invalid defaults request");
+  readClaudeProto(body);
+  return {conversation:undefined as string|undefined,messageId:undefined,kind:"read" as const,model:undefined as string|undefined};
  }
  if(!path.endsWith("/PerformAction")||contentType.split(";")[0]!=="application/proto")throw Error("Unsupported Claude RPC");
  const fields=readClaudeProto(body);allow(fields,[1,2,15]);
@@ -56,7 +61,13 @@ function verifyTextOptions(field:ProtoField|undefined){
    const entries=readClaudeProto(tools.value);
    for(const entry of entries){if(entry.number!==1||entry.wire!==2)throw Error("Unsupported connector options");
     const tool=readClaudeProto(entry.value);allow(tool,[1,2]);
-    const enabled=one(tool,2,false);if(!enabled||enabled.wire!==0||enabled.value.some(v=>v!==0))throw Error("Account connectors are not enabled for writers");
+    const enabled=one(tool,2,false);
+    if(!enabled||enabled.wire!==0||enabled.value.every(v=>v===0))continue;
+    // Writers may use the account's connectors (owner decision 23 Nov 2026) except GitHub/Supabase,
+    // shared memory or past-chat search, and admin-only skills. The id is "<connector uuid>:<tool name>".
+    const id=str(one(tool,1)).toLowerCase();
+    if(BLOCKED_CONNECTOR_RE.test(id)||SHARED_MEMORY_TOOL_RE.test(id)||HIDDEN_SKILL_NAME_RE.test(id.split(":").pop()??"")||[...blockedConnectorIds].some(b=>id.includes(b)))
+     throw Error("Blocked connector enabled");
    }
   }
  }

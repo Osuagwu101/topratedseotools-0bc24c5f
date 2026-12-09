@@ -629,7 +629,7 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
        if(info.model&&isDisabledClaudeModel(info.model))
         return json(403,{error:"Fable and Opus are unavailable on Claude OneClick. Choose Sonnet or Haiku."});
        const org=(request.headers.get("x-organization-uuid")??"").toLowerCase();
-       if(!await reserveWriterConversation(info.conversation,org,writer,account))return json(404,{error:"Conversation not found"});
+       if(info.conversation&&!await reserveWriterConversation(info.conversation,org,writer,account))return json(404,{error:"Conversation not found"});
        if(info.kind==="send"&&info.messageId)messageKey=hashClaudeProxyToken(info.conversation+":"+info.messageId);
 
        body=bytes;
