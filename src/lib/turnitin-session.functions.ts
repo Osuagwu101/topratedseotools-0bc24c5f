@@ -249,3 +249,41 @@ export const adminRevokeTurnsDetectToken = createServerFn({ method: "POST" })
     });
     return { ok: true };
   });
+
+const turnitinProviderInput = z.object({ provider: z.enum(["originality_report", "turnsdetect"]) });
+
+export const adminGetTurnitinRouting = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const admin = await assertAdmin(context);
+    const { data, error } = await admin.from("turnitin_routing_settings")
+      .select("provider").eq("id", "primary").single();
+    if (error) throw new Error("Could not load Turnitin routing.");
+    const { turnsDetectReadyForCustomerChecks } = await import("@/lib/turnsdetect-jobs.server");
+    return { provider: turnitinProviderInput.parse(data).provider, turnsDetectReady: turnsDetectReadyForCustomerChecks() };
+  });
+
+export const adminSetTurnitinRouting = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: z.input<typeof turnitinProviderInput>) => turnitinProviderInput.parse(input))
+  .handler(async ({ context, data }) => {
+    const admin = await assertSuperAdmin(context);
+    if (data.provider === "turnsdetect") {
+      const { checkTurnsDetectBalance, turnsDetectReadyForCustomerChecks } = await import("@/lib/turnsdetect-jobs.server");
+      if (!turnsDetectReadyForCustomerChecks()) throw new Error("TurnsDetect customer routing is not ready.");
+      if ((await checkTurnsDetectBalance(admin)).aiPlagCredits <= 0) {
+        throw new Error("The TurnsDetect account needs an AI+PLAG credit.");
+      }
+    }
+    const { error } = await admin.from("turnitin_routing_settings").upsert({
+      id: "primary", provider: data.provider,
+      updated_at: new Date().toISOString(), updated_by: context.userId,
+    }, { onConflict: "id" });
+    if (error) throw new Error("Could not save Turnitin routing.");
+    await logAdminActivity(context, {
+      action: "turnitin.routing_changed", area: "tools",
+      target_type: "tool_authorized_session", target_id: "turnitin",
+      details: `New checks will use ${data.provider}.`,
+    });
+    return data;
+  });
