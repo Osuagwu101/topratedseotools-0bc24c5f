@@ -1,3 +1,11 @@
+export function isQuillBotEditorReady(authReady, editor) {
+  return authReady === true && Boolean(
+    editor?.isConnected &&
+    editor.getClientRects().length &&
+    !editor.matches('[aria-disabled="true"], [disabled], [readonly], [aria-hidden="true"]'),
+  );
+}
+
 export function bootstrapPrelude(user){
  return `(() => {
  window.__trstQbProxy=true;
@@ -39,8 +47,27 @@ export function bootstrapPrelude(user){
  XMLHttpRequest.prototype.send=function(body){if(this.trstPath?.startsWith('/api/paraphraser/'))this.setRequestHeader('x-trst-operation',operation);this.addEventListener('readystatechange',()=>{if(this.readyState===4){const id=this.getResponseHeader('x-trst-operation');if(id){operation=id;window.__trstQbHistorySaved=false;window.dispatchEvent(new Event('trst-qb-usage'));}if(this.status===429)alert('Daily limit reached');}});return send.call(this,body)};
  const style=document.createElement('style');style.textContent='[title="Log in"],[data-testid*="profile"],[data-testid*="account"]{display:none!important}';document.head.append(style);
  document.addEventListener('click',e=>{const target=e.target.closest('button,a,[role="button"]');if(target&&/^(Citation Generator|Plagiarism Checker)$/.test(target.innerText.trim())){e.preventDefault();e.stopImmediatePropagation();alert('This tool is temporarily unavailable. Please contact Admin and mention reference QB-03.');return;}if(target&&target.innerText.trim()==='History'){e.preventDefault();e.stopImmediatePropagation();window.__trstOpenHistory?.();return;}if(target&&/^(Projects|Settings|Apps and Extensions)$/.test(target.innerText.trim())){e.preventDefault();e.stopImmediatePropagation();}},true);
- const ready=()=>{const loader=document.createElement('div');loader.id='trst-qb-loader';loader.style.cssText='position:fixed;inset:0;background:#f6fbf7;z-index:2147483646;display:grid;place-items:center;font:17px Arial;color:#185629';loader.textContent='Opening your QuillBot workspace...';document.body.append(loader);const started=Date.now();let stable=0,previous=null;const watch=setInterval(()=>{const editor=document.querySelector('#paraphraser-input-box,#aidr-input-editor,[contenteditable="true"],textarea');const mounted=editor&&Object.keys(editor).some(k=>k.startsWith('__reactFiber')||k.startsWith('__reactProps'));if(window.__trstQbAuthReady&&!mounted&&Date.now()-started>15000&&document.querySelector('main,#root,[class*="page"]')){loader.remove();window.__trstQbUiReady=true;clearInterval(watch);return;}if(mounted&&window.__trstQbAuthReady){if(previous===editor)stable++;else stable=0;if(stable>=15){loader.remove();window.__trstQbUiReady=true;clearInterval(watch);}}else stable=0;previous=editor;},100);loader.setAttribute('role','status');
-  setTimeout(()=>{
+ const editorReady=${isQuillBotEditorReady.toString()};
+ const ready=()=>{
+  const loader=document.createElement('div');
+  loader.id='trst-qb-loader';
+  loader.style.cssText='position:fixed;inset:0;background:#f6fbf7;z-index:2147483646;display:grid;place-items:center;font:17px Arial;color:#185629';
+  loader.textContent='Opening your QuillBot workspace...';
+  loader.setAttribute('role','status');
+  document.body.append(loader);
+  let previous=null,stable=0;
+  const watch=setInterval(()=>{
+   const editors=document.querySelectorAll('#paraphraser-input-box,#aidr-input-editor,main [contenteditable="true"],main textarea,[role="main"] [contenteditable="true"],[role="main"] textarea,textarea[placeholder],[contenteditable="true"][role="textbox"]');
+   const editor=Array.from(editors).find(node=>editorReady(window.__trstQbAuthReady,node));
+   stable=editor&&editor===previous?stable+1:0;
+   previous=editor;
+   if(stable<3)return;
+   clearInterval(watch);
+   clearTimeout(deadline);
+   loader.remove();
+   window.__trstQbUiReady=true;
+  },100);
+  const deadline=setTimeout(()=>{
    if(!loader.isConnected)return;
    clearInterval(watch);
    const message=document.createElement('div');

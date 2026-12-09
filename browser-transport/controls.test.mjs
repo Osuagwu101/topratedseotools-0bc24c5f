@@ -25,3 +25,13 @@ test("a stalled workspace check has a bounded deadline", async () => {
   assert.equal(await withinWorkspaceDeadline(Promise.resolve("ready")), "ready");
   await assert.rejects(withinWorkspaceDeadline(new Promise(() => {}), 5), /timed out/);
 });
+
+test("a visible writer editor opens only after verified auth, without React internals", async () => {
+  const { isQuillBotEditorReady } = await import("./writer-bootstrap.mjs");
+  const editor = { isConnected: true, getClientRects: () => [{}], matches: () => false };
+  assert.equal(isQuillBotEditorReady(true, editor), true);
+  assert.equal(isQuillBotEditorReady(false, editor), false);
+  assert.equal(isQuillBotEditorReady(true, undefined), false);
+  assert.equal(isQuillBotEditorReady(true, { ...editor, getClientRects: () => [] }), false);
+  assert.equal(isQuillBotEditorReady(true, { ...editor, matches: () => true }), false);
+});
