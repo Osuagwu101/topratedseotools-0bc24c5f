@@ -31,3 +31,15 @@ test("a visible writer editor opens only after verified auth, without React inte
   assert.equal(isQuillBotEditorReady(true, { ...editor, getClientRects: () => [] }), false);
   assert.equal(isQuillBotEditorReady(true, { ...editor, matches: () => true }), false);
 });
+
+test("native workspace respects upstream retry intervals and displays recovery", async () => {
+  const { retryAfterSeconds, workspaceChallenge } = await import("../runtime/workspace.mjs");
+  const now = Date.parse("2026-12-09T05:00:00Z");
+  assert.equal(retryAfterSeconds("120", now), 120);
+  assert.equal(retryAfterSeconds("Wed, 09 Dec 2026 05:02:00 GMT", now), 120);
+  assert.equal(retryAfterSeconds(null, now), 60);
+  const result = workspaceChallenge(34);
+  assert.equal(result.status, 429);
+  assert.equal(result.headers.get("retry-after"), "34");
+  assert.match(await result.text(), /Try again in 34 seconds/);
+});

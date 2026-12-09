@@ -1,4 +1,4 @@
-import { workspaceError, withinWorkspaceDeadline } from './workspace.mjs';
+import { workspaceError, withinWorkspaceDeadline, retryAfterSeconds, workspaceChallenge } from './workspace.mjs';
 import {createHash} from 'node:crypto';
 import {adaptClient,CLIENT_AUTH_PATH} from '../browser-transport/client-auth-adapter.mjs';
 import {bootstrapPrelude} from '../browser-transport/writer-bootstrap.mjs';
@@ -74,6 +74,7 @@ async function loadProvider(account) {
 }
 const startPage = fs.readFileSync(fileURLToPath(new URL("./start.html", import.meta.url)), "utf8").replaceAll('QuillBot Plagiarism Checker','QuillBot OneClick').replaceAll('Open Plagiarism Checker','Open QuillBot').replaceAll('to open the official QuillBot plagiarism checker','to open QuillBot').replace('QuillBot opens on its official website. Sign in with your own QuillBot account there; QuillBot manages the monthly word allowance.','Your assigned Premium session opens after access verification.');
 const adminPage = fs.readFileSync(fileURLToPath(new URL("./admin-session.html", import.meta.url)), "utf8");
+const documentCooldowns = new Map();
 async function handle(request) {
   let url = new URL(request.url);
   if(!(url.pathname===BASE||url.pathname.startsWith(BASE+"/"))){url.pathname=BASE+url.pathname;request=new Request(url,request);}
@@ -205,6 +206,13 @@ async function handle(request) {
   }
   if (nativeRoot && !session) return workspaceError(401);
   if (!session) return new Response("QuillBot test requires an authorised launch.", { status: 401, headers: quillBotResponseHeaders() });
+  const toolDocument = ["GET", "HEAD"].includes(request.method)
+    && (nativeRoot || ["/paraphrasing-tool", "/ai-content-detector", "/summarize"].includes(path));
+  const documentPath = nativeRoot ? "/" : path;
+  if (toolDocument) {
+    const wait = Math.ceil(((documentCooldowns.get(documentPath) ?? 0) - Date.now()) / 1000);
+    if (wait > 0) return workspaceChallenge(wait);
+  }
 
 
   if(path==='/__trst/history'){
@@ -274,6 +282,11 @@ async function handle(request) {
   response.headers.set('content-security-policy',"default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://libs.quillbot.com https://assets.quillbot.com; connect-src 'self' https://libs.quillbot.com https://assets.quillbot.com; style-src 'self' 'unsafe-inline' https://libs.quillbot.com https://assets.quillbot.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com https://assets.quillbot.com https://libs.quillbot.com; img-src 'self' data: blob: https://assets.quillbot.com https://libs.quillbot.com; worker-src 'self' blob: https://assets.quillbot.com https://libs.quillbot.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'");
   // Diagnostics contain paths and status only, never tokens, cookies, query or text.
   console.log(JSON.stringify({ layer: "quillbot_upstream", path, status: response.status, rejected: response.headers.get("x-trst-upstream-status") || undefined, verification_challenge: response.headers.get("cf-mitigated") === "challenge", upstream_ray_present: response.headers.has("cf-ray") }));
+  if (toolDocument && response.status === 429 && response.headers.get("cf-mitigated") === "challenge") {
+    const seconds = retryAfterSeconds(response.headers.get("retry-after"));
+    documentCooldowns.set(documentPath, Date.now() + seconds * 1000);
+    return workspaceChallenge(seconds);
+  }
   return response;
 }
 const server = http.createServer(async (req, res) => {

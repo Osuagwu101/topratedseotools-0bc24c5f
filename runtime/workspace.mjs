@@ -58,3 +58,22 @@ export async function withinWorkspaceDeadline(operation, milliseconds = 12000) {
     clearTimeout(timeout);
   }
 }
+
+export function retryAfterSeconds(value, now = Date.now()) {
+  if (value && /^\d+$/.test(value)) {
+    const seconds = Number(value);
+    if (Number.isSafeInteger(seconds) && seconds > 0) return seconds;
+  }
+  if (value && /[A-Za-z]/.test(value)) {
+    const seconds = Math.ceil((Date.parse(value) - now) / 1000);
+    if (seconds > 0) return seconds;
+  }
+  return 60;
+}
+
+export function workspaceChallenge(seconds) {
+  const response = page(`<p role="alert">QuillBot has temporarily paused this workspace. Try again in ${seconds} seconds.</p>
+<div class="actions"><a href="/">Retry</a><a href="${dashboard}">Open writer dashboard</a></div>`, 429);
+  response.headers.set("retry-after", String(seconds));
+  return response;
+}

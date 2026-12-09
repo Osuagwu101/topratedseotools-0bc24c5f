@@ -137,6 +137,8 @@ export async function proxyQuillBotRequest(request: Request, state: QuillBotStat
     const headers = quillBotResponseHeaders();
     headers.set("cf-mitigated", "challenge");
     headers.set("x-trst-upstream-status", String(upstream.status));
+    const retryAfter = upstream.headers.get("retry-after");
+    if (retryAfter) headers.set("retry-after", retryAfter);
     const ray = upstream.headers.get("cf-ray");
     if (ray && /^[a-zA-Z0-9-]{1,100}$/.test(ray)) headers.set("cf-ray", ray);
     return new Response(request.method === "HEAD" ? null : "QuillBot upstream browser verification blocked this request. The native dashboard has not loaded.", { status: upstream.status, headers });
