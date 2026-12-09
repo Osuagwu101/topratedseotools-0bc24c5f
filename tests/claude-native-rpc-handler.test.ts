@@ -7,9 +7,9 @@ process.env.CLAUDE_BROWSER_RELAY_URL="http://127.0.0.1:6101/request";
 process.env.CLAUDE_BROWSER_RELAY_KEY="test-only-relay-key-12345678901234567890";
 process.env.CLAUDE_SHARED_BROWSER_TRANSPORT="true";
 const encrypted=encryptClaudeSession(normaliseClaudeSession(JSON.stringify({cookies:[{name:"sessionKey",value:"test-only-session-1234",domain:".claude.ai",path:"/"}]})),key);
-let access=true,calls=0,last:any;
+let access=true,calls=0,last:any;const reserved:string[]=[];let quotaAllowed=true;
 let assigned="account_1",sessionAccount="account_1";
-mock.module("../src/integrations/supabase/client.server",()=>({supabaseAdmin:{async rpc(name:string){assert.equal(name,"register_oneclick_device");return {data:true,error:null};},from(table:string){
+mock.module("../src/integrations/supabase/client.server",()=>({supabaseAdmin:{async rpc(name:string,args:any){if(name==="reserve_claude_message"){reserved.push(args.p_message_key);return {data:quotaAllowed?{allowed:true,limit:25,used:1,remaining:24}:{allowed:false,code:"limit",limit:25,used:25,remaining:0},error:null};}if(name==="release_claude_message")return {data:true,error:null};assert.equal(name,"register_oneclick_device");return {data:true,error:null};},from(table:string){
  const q:any={select(){return q;},eq(){return q;},update(){return q;},then(resolve:any){resolve({data:null,error:null});},
  async maybeSingle(){
   if(table==="claude_proxy_sessions")return {data:{id:"s",provider_account_key:sessionAccount,user_id:"writer",source_kind:"grant",source_id:"g",expires_at:new Date(Date.now()+100000).toISOString()}};
@@ -47,7 +47,15 @@ try{
  const field=(n:number,text:string)=>{const b=new TextEncoder().encode(text);return [n*8+2,b.length,...b];};
  const header=field(2,conversation),action=[...field(1,"cccccccc-cccc-4ccc-8ccc-cccccccccccc"),...field(2,"dddddddd-dddd-4ddd-8ddd-dddddddddddd"),...field(3,"hello")];
  const write=new Request(origin+"/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction",{method:"POST",headers:{"Content-Type":"application/proto",Origin:origin,"x-organization-uuid":org,Cookie:"trst_claude_proxy="+"a".repeat(43)+"; trst_claude_device="+"f".repeat(32)},body:new Uint8Array([10,header.length,...header,18,action.length,...action])});
- const beforeWrite=calls;assert.equal((await handle(write)).status,403);assert.equal(calls,beforeWrite);
+ // Dec 2026: Claude's web app sends messages over RPC. A text send to the writer's own chat goes upstream and counts toward the daily limit.
+ const beforeWrite=calls;const sent=await handle(write);assert.equal(sent.status,200);await sent.body?.cancel();assert.equal(calls,beforeWrite+1);assert.equal(reserved.length,1);
+ // The same message cannot be counted twice under a different key, and a writer at the daily limit is stopped before Claude is called.
+ quotaAllowed=false;const beforeLimit=calls;assert.equal((await handle(new Request(write.url,{method:"POST",headers:write.headers,body:new Uint8Array([10,header.length,...header,18,action.length,...action])}))).status,429);assert.equal(calls,beforeLimit);quotaAllowed=true;
+ // Fable/Opus are refused before Claude is called and before anything is counted.
+ const opusModel=[58,...field(2,"claude-opus-5-5").slice(0,0),...(()=>{const m=field(2,"claude-opus-5-5");return [m.length,...m];})()];
+ const opusAction=[...action,...opusModel];
+ const opus=new Request(write.url,{method:"POST",headers:write.headers,body:new Uint8Array([10,header.length,...header,18,opusAction.length,...opusAction])});
+ const beforeOpus=calls,reservedBefore=reserved.length;assert.equal((await handle(opus)).status,403);assert.equal(calls,beforeOpus);assert.equal(reserved.length,reservedBefore);
  const beforeSwitch=calls;
  assigned="account_2";
  assert.equal((await handle(req())).status,503);assert.equal(calls,beforeSwitch);

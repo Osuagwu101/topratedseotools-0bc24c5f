@@ -1,5 +1,5 @@
 import {test,expect} from "bun:test";
-import {inspectClaudeWriterRpc,readClaudeProto,sanitizeClaudeBootstrap,filterClaudeWriterHistory,claudeWriterHasExternalReferences,isolateClaudeWriterPayload} from "../src/lib/claude-writer-policy";
+import {inspectClaudeWriterRpc,blockedConnectorIds,readClaudeProto,sanitizeClaudeBootstrap,filterClaudeWriterHistory,claudeWriterHasExternalReferences,isolateClaudeWriterPayload} from "../src/lib/claude-writer-policy";
 import {claudeBrowserRoutePolicy} from "../src/lib/claude-browser-route-policy";
 const conv="11111111-1111-4111-8111-111111111111",human="22222222-2222-4222-8222-222222222222",assistant="33333333-3333-4333-8333-333333333333";
 const enc=new TextEncoder();
@@ -8,7 +8,7 @@ function cat(...parts:Uint8Array[]){const b=new Uint8Array(parts.reduce((n,p)=>n
 function f(n:number,v:string|Uint8Array){const b=typeof v==="string"?enc.encode(v):v;return cat(vi(n*8+2),vi(b.length),b);}
 function send(extra=new Uint8Array()){return cat(f(1,f(2,conv)),f(2,cat(f(1,human),f(2,assistant),f(3,"test message"),extra)));}
 const path="/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/";
-test("new text messages identify their conversation and message",()=>{expect(inspectClaudeWriterRpc(path+"PerformAction",send(),"application/proto",null)).toEqual({conversation:conv,messageId:human,kind:"send"});});
+test("new text messages identify their conversation and message",()=>{expect(inspectClaudeWriterRpc(path+"PerformAction",send(),"application/proto",null)).toEqual({conversation:conv,messageId:human,kind:"send",model:undefined});});
 test("stream framing identifies conversation and rejects appended frames",()=>{const b=f(1,conv),frame=cat(new Uint8Array([0,0,0,0,b.length]),b);expect(inspectClaudeWriterRpc(path+"StreamTimeline",frame,"application/connect+proto",null).conversation).toBe(conv);expect(()=>inspectClaudeWriterRpc(path+"StreamTimeline",cat(frame,frame),"application/connect+proto",null)).toThrow();});
 test("duplicate conversation identifiers fail closed",()=>{expect(()=>inspectClaudeWriterRpc(path+"PerformAction",cat(f(1,cat(f(2,conv),f(2,human))),f(2,cat(f(1,human),f(2,assistant),f(3,"test")))),"application/proto",null)).toThrow();});
 test("unknown actions, attachments and compressed messages are rejected",()=>{
@@ -16,10 +16,26 @@ test("unknown actions, attachments and compressed messages are rejected",()=>{
  expect(()=>inspectClaudeWriterRpc(path+"PerformAction",send(f(4,"other writer file")),"application/proto",null)).toThrow();
  expect(()=>inspectClaudeWriterRpc(path+"PerformAction",send(),"application/proto","gzip")).toThrow();
 });
-test("forged enabled connector options cannot reach the account",()=>{
- const enabledTool=cat(f(1,"private-tool"),vi(16),vi(1));
- const options=f(8,f(1,f(8,f(1,enabledTool))));
- expect(()=>inspectClaudeWriterRpc(path+"PerformAction",send(options),"application/proto",null)).toThrow();
+test("RPC sends allow account connectors except GitHub, Supabase, shared memory and learned blocked ids",()=>{
+ const opts=(id:string,on=true)=>f(8,f(1,f(8,f(1,cat(f(1,id),vi(16),vi(on?1:0))))));
+ const ok=(id:string,on=true)=>inspectClaudeWriterRpc(path+"PerformAction",send(opts(id,on)),"application/proto",null);
+ expect(ok("30288fbb-5663-4b4c-b48b-cc69f672fa1d:get_article_metadata-1bfca2").kind).toBe("send");
+ expect(ok("github-connector:create_issue",false).kind).toBe("send"); // switched off is fine
+ expect(()=>ok("abc:github_create_issue")).toThrow();
+ expect(()=>ok("abc:supabase_execute_sql")).toThrow();
+ expect(()=>ok("abc:conversation_search")).toThrow();
+ expect(()=>ok("abc:memory_user_edits")).toThrow();
+ blockedConnectorIds.add("9999aaaa-0000-4000-8000-000000000000");
+ expect(()=>ok("9999aaaa-0000-4000-8000-000000000000:list_tables")).toThrow();
+ blockedConnectorIds.delete("9999aaaa-0000-4000-8000-000000000000");
+});
+test("composer defaults lookup is read-only and size-limited; reply streams accept field 15",()=>{
+ expect(inspectClaudeWriterRpc(path+"GetNewConversationDefaults",f(1,"x"),"application/proto",null).kind).toBe("read");
+ expect(()=>inspectClaudeWriterRpc(path+"GetNewConversationDefaults",new Uint8Array(5000),"application/proto",null)).toThrow();
+ const b=cat(f(1,conv),vi(15*8),vi(1)),frame=cat(new Uint8Array([0,0,0,0,b.length]),b);
+ expect(inspectClaudeWriterRpc(path+"StreamTimeline",frame,"application/connect+proto",null).conversation).toBe(conv);
+ expect(claudeBrowserRoutePolicy("POST",path+"GetNewConversationDefaults")).toEqual({kind:"rpc"});
+ expect(claudeBrowserRoutePolicy("POST",path+"DeleteConversation")).toBe(null);
 });
 test("truncated and ambiguous protobuf input is rejected",()=>{for(const b of [new Uint8Array([255]),new Uint8Array([10,100,1]),new Uint8Array([0]),new Uint8Array([15])])expect(()=>readClaudeProto(b)).toThrow();});
 test("history returns only the current writer's conversations",()=>{
@@ -40,7 +56,7 @@ test("bootstrap removes private shared content; connectors stay except GitHub/Su
 test("untracked API, project, account settings and traversal routes are rejected",()=>{
  for(const p of ["/api/unknown","/api/settings","/edge-api/projects","/api/organizations/"+conv+"/projects","/api/organizations/"+conv+"/chat_conversations/"+human+"/files","/edge-api/../settings"])expect(claudeBrowserRoutePolicy("GET",p)).toBeNull();
  expect(claudeBrowserRoutePolicy("POST",path+"StreamTimeline")?.kind).toBe("rpc");
- expect(claudeBrowserRoutePolicy("POST",path+"GetNewConversationDefaults")).toBeNull();
+ expect(claudeBrowserRoutePolicy("POST",path+"GetNewConversationDefaults")?.kind).toBe("rpc");for(const a of ["DeleteConversation","ShareConversation","ReadAccountComposerNotice"])expect(claudeBrowserRoutePolicy("POST",path+a)).toBeNull();
 });
 
 test("empty native attachment defaults are accepted, real references rejected",()=>{
@@ -98,4 +114,17 @@ test("connector, plugin and skill routes open; GitHub/Supabase and projects stay
   expect(claudeRoutePolicy(m,p)).not.toBeNull();
  for(const [m,p] of [["POST",`/api/organizations/${o}/mcp/github/connect`],["GET",`/api/organizations/${o}/plugins/supabase`],["GET",`/api/organizations/${o}/projects`],["GET","/settings/billing"],["POST",`/api/organizations/${o}/plugins/../../account`]] as const)
   expect(claudeRoutePolicy(m,p)).toBeNull();
+});
+
+test("RPC sends report the chosen model so Fable/Opus can be refused",()=>{
+ const withModel=(m:string)=>send(f(7,f(2,m)));
+ expect(inspectClaudeWriterRpc(path+"PerformAction",withModel("claude-sonnet-5-5"),"application/proto",null).model).toBe("claude-sonnet-5-5");
+ expect(inspectClaudeWriterRpc(path+"PerformAction",withModel("claude-opus-5-5"),"application/proto",null).model).toBe("claude-opus-5-5");
+ expect(()=>inspectClaudeWriterRpc(path+"PerformAction",withModel("../admin"),"application/proto",null)).toThrow();
+});
+test("bootstrap keeps gated page-module file names but still blanks real secrets",()=>{
+ const out=sanitizeClaudeBootstrap({gated_imports:{shell:{secret:"abc123",hash:"H1",css:[],preload:["x.js"]}},intercom_user_jwt:"tok",account:{client_secret:"s"}});
+ expect(out.gated_imports.shell.secret).toBe("abc123");
+ expect(out.intercom_user_jwt).toBe("");
+ expect(out.account.client_secret).toBe("");
 });

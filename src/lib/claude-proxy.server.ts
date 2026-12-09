@@ -3,7 +3,7 @@ import { getStealthWriterUserLabel } from "./stealthwriter-controls.server";
 import { validateClaudeToolApproval } from "./claude-tool-approval-policy";
 import {assignedClaudeAccount,requireClaudeAccount} from "./claude-accounts.server";
 import {claudeSessionMatchesAccount,type ClaudeProviderAccountKey} from "./claude-account-policy";
-import {inspectClaudeWriterRpc,sanitizeClaudeBootstrap,sanitizeClaudeAccountProfile,filterClaudeWriterHistory,claudeWriterReferences,claudeUploadedFileIds,isolateClaudeWriterPayload,withoutBlockedConnectors,withoutBlockedConnectorEvents,BLOCKED_CONNECTOR_RE,blockedConnectorIds,filterClaudeArtifactList,requestUsesBlockedConnector} from "@/lib/claude-writer-policy";
+import {inspectClaudeWriterRpc,describeClaudeRpcShape,sanitizeClaudeBootstrap,sanitizeClaudeAccountProfile,filterClaudeWriterHistory,claudeWriterReferences,claudeUploadedFileIds,isolateClaudeWriterPayload,withoutBlockedConnectors,withoutBlockedConnectorEvents,BLOCKED_CONNECTOR_RE,blockedConnectorIds,filterClaudeArtifactList,requestUsesBlockedConnector} from "@/lib/claude-writer-policy";
 import {getClaudeUsage,reserveClaudeMessage,releaseClaudeMessage} from "@/lib/claude-controls.server";
 import {fetchClaudeProvider,claudeSharedBrowserTransport,claudeBrowserTransportEnabled} from "@/lib/claude-browser-fetch.server";
 import {claudeBrowserRoutePolicy} from "@/lib/claude-browser-route-policy";
@@ -619,12 +619,18 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
       else if(rpc){
        let info:ReturnType<typeof inspectClaudeWriterRpc>;
        try{info=inspectClaudeWriterRpc(url.pathname,new Uint8Array(bytes),request.headers.get("content-type")??"",request.headers.get("connect-content-encoding"));}
-       catch{return json(403,{error:"This Claude action is not available through writer access."});}
-       // RPC writes remain closed until all memory/tool semantics are verified.
-       // Fresh writer browser profiles use the supported REST text-chat path.
-       if(info.kind!=="read")return json(403,{error:"Refresh Claude from your dashboard to use writer text chat."});
+       catch(e){
+        console.warn("[claude-proxy] refused rpc",url.pathname.split("/").pop(),e instanceof Error?e.message:"error",describeClaudeRpcShape(new Uint8Array(bytes)));
+        return json(403,{error:"This Claude action is not available through writer access."});
+       }
+       // Claude's web app (Dec 2026) sends chat messages and model changes over RPC. The inspector
+       // admits only text sends and model configuration for the writer's own chats, with connector
+       // tools off; the same model block and daily message limit as REST sends apply here.
+       if(info.model&&isDisabledClaudeModel(info.model))
+        return json(403,{error:"Fable and Opus are unavailable on Claude OneClick. Choose Sonnet or Haiku."});
        const org=(request.headers.get("x-organization-uuid")??"").toLowerCase();
-       if(!await reserveWriterConversation(info.conversation,org,writer,account))return json(404,{error:"Conversation not found"});
+       if(info.conversation&&!await reserveWriterConversation(info.conversation,org,writer,account))return json(404,{error:"Conversation not found"});
+       if(info.kind==="send"&&info.messageId)messageKey=hashClaudeProxyToken(info.conversation+":"+info.messageId);
 
        body=bytes;
       }
@@ -817,9 +823,15 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
       // Until native hydration is verified, reject server-rendered chat state.
       // Unknown payload formats must never expose the shared account's history.
       // The client builds this list URL in an inline script. Ignore only the URL token.
-      const stateCheck = text.replace(/(["'])\/chat_conversations_v2(?=\?limit=)/gi, "$1/");
+      // Claude's page script also builds the single-chat URL in a template string. Ignore only that URL token
+      // (ported from the server hotfix of 8 Dec 2026, which was never committed and was lost on redeploy).
+      const stateCheck = text.replace(/(["'])\/chat_conversations_v2(?=\?limit=)/gi, "$1/").replace(/(\x60)\/?chat_conversations(?=\/\$\{[A-Za-z_$][\w$]*\}\?tree=[\w-]+&rendering_mode=[\w-]+&render_all_tools=[\w-]+&include_inline_comparison=[\w-]+&renders_source_card=[\w-]+&consistency=[\w-]+\x60)/g, "$1/");
       if ((!shared && /chat_conversations|chat_messages|project_uuid|\\\\u0022chat_/i.test(stateCheck)) || /["']sessionKey["']\s*:/.test(text))
         return plain(502, "Claude returned embedded private state. Contact Admin (CL-06).");
+      // Claude's edge now serves this proxy the signed-out "visitor" page head (9 Dec 2026). With it the
+      // client sets __SHELL_EARLY__.visits and the new-chat route renders nothing. The API calls behind
+      // the page are signed in, so drop the marker and let the app run in signed-in mode.
+      text = text.replace(/\sdata-ion-no-sidebar=(["'])visit\1/gi, "");
       text = text.replace(/<head([^>]*)>/i, (m) => m + writerBootstrap(writer+":"+account+":"+snapshot.generation) + claudeBootstrapScript());
     }
     return new Response(rewriteClaudeBody(text, url.origin), {
