@@ -26,7 +26,7 @@ const store=new WriterStore(new URL('../.secrets/quillbot-writers.sqlite',import
 const sessions=[],limits=new Map();
 async function request(path,init={}){const r=await fetch(path.startsWith('https:')?path:base+path,{...init,redirect:'manual',signal:AbortSignal.timeout(90000)});const text=await r.text();for(const secret of secrets){assert.ok(!text.includes(secret),'Provider secret leaked in response');assert.ok(!JSON.stringify([...r.headers]).includes(secret),'Provider secret leaked in headers');}return {r,text,json:()=>JSON.parse(text)};}
 const pass=s=>console.log('PASS '+s);
-async function fresh(i){const s=sessions[i];const t=await request('/__trst/launch',{method:'POST',headers:s.launchHeaders});assert.equal(t.r.status,200);const result=await request(t.json().launch_url,{headers:s.launchHeaders});assert.equal(result.r.status,302);s.cookie=result.r.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');return s;}
+async function fresh(i){const s=sessions[i];const t=await request('/__trst/launch',{method:'POST',headers:s.launchHeaders});assert.equal(t.r.status,200);const result=await request(t.json().launch_url,{headers:s.launchHeaders});assert.equal(result.r.status,302);assert.equal(result.r.headers.get('location'),'/');s.cookie=result.r.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');return s;}
 function headers(s){return {cookie:s.cookie,origin,'content-type':'application/json','platform-type':'webapp','qb-product':'paraphraser'};}
 try{
  for(const [i,id] of identities.entries()){
@@ -38,6 +38,9 @@ try{
   const devices=checked(await db.from('quillbot_devices').select('device_fingerprint').eq('user_id',id.userId).limit(1));
   const launchHeaders={origin:'https://topratedseotools.com',authorization:'Bearer '+auth.json().access_token,...(devices[0]?{cookie:'trst_qb_device='+devices[0].device_fingerprint}:{})};
   sessions.push({userId:id.userId,launchHeaders});await fresh(i);
+  const workspace=await request('/',{headers:{cookie:sessions[i].cookie}});
+  assert.equal(workspace.r.status,200);
+  assert.match(workspace.text,/QuillBot Workspace/);
   const state=await request('/__trst/auth-state',{headers:headers(sessions[i])});assert.equal(state.r.status,200);assert.equal(state.json().uid,id.userId);assert.equal(state.json().premium,true);
  }
  pass('two independent writers have Premium access');

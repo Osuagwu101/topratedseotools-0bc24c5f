@@ -6,3 +6,22 @@ test('only observed provider processing and bootstrap routes allowed',()=>{asser
 
 test('history ownership and helper binding are enforced',()=>{const d=mkdtempSync(join(tmpdir(),'qb-'));const s=new WriterStore(join(d,'db'));assert.equal(s.status('fresh').daily_limit,null);s.saveHistory('a','encrypted-a','hash-a');assert.equal(s.history('a').length,1);assert.equal(s.history('b').length,0);const op=s.reserve('a','One original sentence.');assert.equal(s.validate('a',op,'One original sentence.','/api/paraphraser/single-paraphrase/2'),true);s.recordOutput('a',op,{data:[{paras_3:[{alt:'One revised sentence.'}]}]});assert.equal(s.helper('a',op,'/api/paraphraser/single-flip',{text:'Unrelated sentence.',alt:'One revised sentence.',mode:2}),false);assert.equal(s.helper('b',op,'/api/paraphraser/single-flip',{text:'One original sentence.',alt:'One revised sentence.',mode:2}),false);assert.equal(s.helper('a',op,'/api/paraphraser/single-flip',{text:'One original sentence.',alt:'One revised sentence.',mode:2}),true);s.db.close();rmSync(d,{recursive:true});});
 test('no daily limit unless Admin sets one, and clearing restores unlimited',()=>{const d=mkdtempSync(join(tmpdir(),'qb-'));const s=new WriterStore(join(d,'db'));const u='00000000-0000-4000-8000-000000000009';for(let i=0;i<60;i++)assert.ok(s.reserve(u,'t'+i));assert.equal(s.status(u).used,60);s.setLimit(u,60);assert.equal(s.reserve(u,'over'),null);s.setLimit(u,null);assert.equal(s.status(u).daily_limit,null);assert.ok(s.reserve(u,'again'));s.db.close();rmSync(d,{recursive:true});});
+
+test("root workspace links to the supported tools on the same origin", async () => {
+  const { workspacePage, workspaceError } = await import("../runtime/workspace.mjs");
+  const page = workspacePage();
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("cache-control"), "no-store");
+  const body = await page.text();
+  for (const path of ["/paraphrasing-tool", "/ai-content-detector", "/summarize"]) {
+    assert.ok(body.includes(`href="${path}"`));
+  }
+  assert.equal(workspaceError(401).status, 401);
+  assert.match(await workspaceError(503, true).text(), /href="\/">Retry/);
+});
+
+test("a stalled workspace check has a bounded deadline", async () => {
+  const { withinWorkspaceDeadline } = await import("../runtime/workspace.mjs");
+  assert.equal(await withinWorkspaceDeadline(Promise.resolve("ready")), "ready");
+  await assert.rejects(withinWorkspaceDeadline(new Promise(() => {}), 5), /timed out/);
+});

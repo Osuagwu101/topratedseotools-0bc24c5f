@@ -1,3 +1,4 @@
+import { workspacePage, workspaceError, withinWorkspaceDeadline } from './workspace.mjs';
 import {createHash} from 'node:crypto';
 import {adaptClient,CLIENT_AUTH_PATH} from '../browser-transport/client-auth-adapter.mjs';
 import {bootstrapPrelude} from '../browser-transport/writer-bootstrap.mjs';
@@ -78,6 +79,17 @@ async function handle(request) {
   if(!(url.pathname===BASE||url.pathname.startsWith(BASE+"/"))){url.pathname=BASE+url.pathname;request=new Request(url,request);}
   if (!(url.pathname === BASE || url.pathname.startsWith(BASE + "/"))) return new Response("Not found", { status: 404, headers: quillBotResponseHeaders() });
   const path = url.pathname.slice(BASE.length);
+  if (path === "" || path === "/") {
+    if (!["GET", "HEAD"].includes(request.method)) {
+      return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+    }
+    try {
+      const writer = await withinWorkspaceDeadline(launch.require(request));
+      return writer ? workspacePage() : workspaceError(401);
+    } catch {
+      return workspaceError(503, true);
+    }
+  }
   if(path === "/__trst/internal/verify" && request.method === "POST"){if(request.headers.get("authorization") !== "Bearer "+key)return new Response("Forbidden",{status:403});accountCached=null;try{await assignedAccount();return Response.json({ok:true});}catch{return new Response("Connection could not be verified",{status:503});}}
   if (path === "/__trst/health") return Response.json({ ok: true }, { headers: quillBotResponseHeaders("application/json") });
   if (path === "/__trst/start" && request.method === "GET") return new Response(startPage, { headers: quillBotResponseHeaders("text/html; charset=utf-8") });
@@ -172,8 +184,13 @@ async function handle(request) {
   }
   if (path === "/__trst/enter") {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405, headers: quillBotResponseHeaders() });
-    const exchanged = await launch.exchange(request, url.searchParams.get("ticket") || "");
-    const headers = quillBotResponseHeaders(); headers.set("location", "/paraphrasing-tool");
+    let exchanged;
+    try {
+      exchanged = await withinWorkspaceDeadline(launch.exchange(request, url.searchParams.get("ticket") || ""));
+    } catch (error) {
+      return workspaceError(error instanceof QuillBotAccessError ? error.status : 503);
+    }
+    const headers = quillBotResponseHeaders(); headers.set("location", "/");
     for(const pair of ["authenticated=true","premium=true","useridtoken=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0b3ByYXRlZC13cml0ZXIiLCJ1c2VyX2lkIjoidG9wcmF0ZWQtd3JpdGVyIiwiZW1haWwiOiJ3cml0ZXJAdG9wcmF0ZWRzZW90b29scy5jb20iLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZSwiaWF0IjoxNzAwMDAwMDAwLCJleHAiOjQxMDI0NDQ4MDB9.dHJzdC1kaXNwbGF5LW9ubHktbm90LXByb3ZpZGVyLWF1dGg"])headers.append("set-cookie",pair+"; Path=/; Secure; SameSite=Lax");
     for (const cookie of quillBotSessionCookies(exchanged.token, exchanged.fingerprint, exchanged.expiresAt,"/")) headers.append("set-cookie", cookie);
     return new Response(null, { status: 302, headers });
