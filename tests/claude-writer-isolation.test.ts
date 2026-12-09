@@ -8,7 +8,7 @@ function cat(...parts:Uint8Array[]){const b=new Uint8Array(parts.reduce((n,p)=>n
 function f(n:number,v:string|Uint8Array){const b=typeof v==="string"?enc.encode(v):v;return cat(vi(n*8+2),vi(b.length),b);}
 function send(extra=new Uint8Array()){return cat(f(1,f(2,conv)),f(2,cat(f(1,human),f(2,assistant),f(3,"test message"),extra)));}
 const path="/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/";
-test("new text messages identify their conversation and message",()=>{expect(inspectClaudeWriterRpc(path+"PerformAction",send(),"application/proto",null)).toEqual({conversation:conv,messageId:human,kind:"send"});});
+test("new text messages identify their conversation and message",()=>{expect(inspectClaudeWriterRpc(path+"PerformAction",send(),"application/proto",null)).toEqual({conversation:conv,messageId:human,kind:"send",model:undefined});});
 test("stream framing identifies conversation and rejects appended frames",()=>{const b=f(1,conv),frame=cat(new Uint8Array([0,0,0,0,b.length]),b);expect(inspectClaudeWriterRpc(path+"StreamTimeline",frame,"application/connect+proto",null).conversation).toBe(conv);expect(()=>inspectClaudeWriterRpc(path+"StreamTimeline",cat(frame,frame),"application/connect+proto",null)).toThrow();});
 test("duplicate conversation identifiers fail closed",()=>{expect(()=>inspectClaudeWriterRpc(path+"PerformAction",cat(f(1,cat(f(2,conv),f(2,human))),f(2,cat(f(1,human),f(2,assistant),f(3,"test")))),"application/proto",null)).toThrow();});
 test("unknown actions, attachments and compressed messages are rejected",()=>{
@@ -98,4 +98,17 @@ test("connector, plugin and skill routes open; GitHub/Supabase and projects stay
   expect(claudeRoutePolicy(m,p)).not.toBeNull();
  for(const [m,p] of [["POST",`/api/organizations/${o}/mcp/github/connect`],["GET",`/api/organizations/${o}/plugins/supabase`],["GET",`/api/organizations/${o}/projects`],["GET","/settings/billing"],["POST",`/api/organizations/${o}/plugins/../../account`]] as const)
   expect(claudeRoutePolicy(m,p)).toBeNull();
+});
+
+test("RPC sends report the chosen model so Fable/Opus can be refused",()=>{
+ const withModel=(m:string)=>send(f(7,f(2,m)));
+ expect(inspectClaudeWriterRpc(path+"PerformAction",withModel("claude-sonnet-5-5"),"application/proto",null).model).toBe("claude-sonnet-5-5");
+ expect(inspectClaudeWriterRpc(path+"PerformAction",withModel("claude-opus-5-5"),"application/proto",null).model).toBe("claude-opus-5-5");
+ expect(()=>inspectClaudeWriterRpc(path+"PerformAction",withModel("../admin"),"application/proto",null)).toThrow();
+});
+test("bootstrap keeps gated page-module file names but still blanks real secrets",()=>{
+ const out=sanitizeClaudeBootstrap({gated_imports:{shell:{secret:"abc123",hash:"H1",css:[],preload:["x.js"]}},intercom_user_jwt:"tok",account:{client_secret:"s"}});
+ expect(out.gated_imports.shell.secret).toBe("abc123");
+ expect(out.intercom_user_jwt).toBe("");
+ expect(out.account.client_secret).toBe("");
 });

@@ -23,7 +23,7 @@ export function inspectClaudeWriterRpc(path:string,body:Uint8Array,contentType:s
   const length=new DataView(body.buffer,body.byteOffset,body.byteLength).getUint32(1);
   if(length!==body.length-5)throw Error("Invalid stream frame");
   const fields=readClaudeProto(body.subarray(5));allow(fields,[1,2,3,4,5,6,8]);
-  return {conversation:uuid(one(fields,1)),messageId:undefined,kind:"read" as const};
+  return {conversation:uuid(one(fields,1)),messageId:undefined,kind:"read" as const,model:undefined as string|undefined};
  }
  if(!path.endsWith("/PerformAction")||contentType.split(";")[0]!=="application/proto")throw Error("Unsupported Claude RPC");
  const fields=readClaudeProto(body);allow(fields,[1,2,15]);
@@ -36,9 +36,9 @@ export function inspectClaudeWriterRpc(path:string,body:Uint8Array,contentType:s
   const a=readClaudeProto(send.value);allow(a,[1,2,3,7,8,12,13,18,21,38,54]);
   const messageId=uuid(one(a,1));uuid(one(a,2));
   if(!str(one(a,3)).trim())throw Error("Empty message");
-  verifyModel(one(a,7,false));
+  const model=verifyModel(one(a,7,false));
   verifyTextOptions(one(a,8,false));
-  return {conversation,messageId,kind:"send" as const};
+  return {conversation,messageId,kind:"send" as const,model};
  }
  const config=readClaudeProto(configure!.value);allow(config,[1]);
  const settings=readClaudeProto(one(config,1).value);allow(settings,[7,8]);
@@ -46,7 +46,7 @@ export function inspectClaudeWriterRpc(path:string,body:Uint8Array,contentType:s
  verifyTextOptions(one(settings,8,false));
  return {conversation,messageId:undefined,kind:"configure" as const};
 }
-function verifyModel(field:ProtoField|undefined){if(!field)return;const m=readClaudeProto(field.value);allow(m,[2]);if(!/^claude-[a-z0-9-]+$/.test(str(one(m,2))))throw Error("Invalid model configuration");}
+function verifyModel(field:ProtoField|undefined):string|undefined{if(!field)return undefined;const m=readClaudeProto(field.value);allow(m,[2]);const model=str(one(m,2));if(!/^claude-[a-z0-9-]+$/.test(model))throw Error("Invalid model configuration");return model;}
 function verifyTextOptions(field:ProtoField|undefined){
  if(!field)return;
  const wrappers=readClaudeProto(field.value);allow(wrappers,[1]);
@@ -61,11 +61,19 @@ function verifyTextOptions(field:ProtoField|undefined){
   }
  }
 }
+/** Field numbers of an RPC body, two levels deep, for logs. Never contains message text. */
+export function describeClaudeRpcShape(body:Uint8Array):string{
+ try{const framed=body.length>=5&&body[0]===0&&new DataView(body.buffer,body.byteOffset,body.byteLength).getUint32(1)===body.length-5;const top=readClaudeProto(framed?body.subarray(5):body);return top.map(f=>{let inner="";if(f.wire===2){try{inner="{"+readClaudeProto(f.value).map(g=>g.number).join(",")+"}";}catch{inner="";}}return f.number+inner;}).join(" ");}
+ catch{return "unparsed";}
+}
 export function sanitizeClaudeBootstrap(value:any):any{
  if(Array.isArray(value))return value.map(sanitizeClaudeBootstrap);
  if(!value||typeof value!=="object")return value;
  const out:any={};
  for(const [key,item] of Object.entries(value)){
+  // Claude loads on-demand page modules as "<secret>-<hash>.js" from its public asset host. The "secret" is a
+  // file-name prefix, not an account credential; blanking it breaks the page ("Couldn't load some features").
+  if(key==="gated_imports"){out[key]=item;continue;}
   if(/intercom|jwt|secret|password|verified_phone|invites|instructions|preferences|artifact_pins|browser_extension|session_state|share_notices|(?:access|refresh|session)_token/i.test(key)){out[key]=Array.isArray(item)?[]:item===null?null:typeof item==="object"?{}:typeof item==="string"?"":typeof item==="boolean"?false:0;continue;}
   // Connectors/plugins are shared with writers (owner decision 23 Nov 2026), minus blocked providers.
   if(/^(?:enabled_mcp_tools|mcp_tools|connectors|integrations|mcp_servers|remote_servers|plugins|skills)$/i.test(key)){out[key]=withoutBlockedConnectors(sanitizeClaudeBootstrap(item));continue;}
