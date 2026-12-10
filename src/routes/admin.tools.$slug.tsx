@@ -951,13 +951,24 @@ function QuillBotSessionTab() {
               className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase ${
                 data.configured
                   ? "bg-success/15 text-success"
-                  : data.status === "disabled"
+                  : data.status === "disabled" || data.status === "signed_out_by_quillbot"
                     ? "bg-destructive/10 text-destructive"
                     : "bg-muted text-muted-foreground"
               }`}
             >
-              {data.configured ? "Stored" : data.status === "disabled" ? "Disabled" : "Not configured"}
+              {data.configured
+                ? "Stored"
+                : data.status === "signed_out_by_quillbot"
+                  ? "Signed out by QuillBot"
+                  : data.status === "disabled"
+                    ? "Disabled"
+                    : "Not configured"}
             </span>
+            {data.status === "signed_out_by_quillbot" ? (
+              <div className="mt-1 max-w-xs text-[11px] text-destructive">
+                QuillBot ended this login. Writers can't open QuillBot until you save a fresh login below.
+              </div>
+            ) : null}
             <div className="mt-1 text-[11px] text-muted-foreground">
               Last changed: {formatQuillBotSessionTime(data.updated_at)}
             </div>
