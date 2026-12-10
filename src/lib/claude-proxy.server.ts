@@ -422,6 +422,29 @@ async function registerWriterFiles(ids:string[],org:string,writer:string,account
  // A provider id already claimed by someone else must never become visible to this writer.
  return ownsFiles(ids,writer,account,org);
 }
+
+const CREATED_FILE_RE=/file_uuid"?:\s*"?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi;
+/** Files Claude itself creates for a writer's chat (tool results say "file_uuid: <id>"). They belong to that writer's own conversation. */
+function claudeCreatedFileIds(text:string):string[]{
+ const ids=new Set<string>();
+ for(const m of text.matchAll(CREATED_FILE_RE))ids.add(m[1].toLowerCase());
+ return [...ids];
+}
+/** Pass a stream through unchanged while noting files Claude created in it, then record them for the writer. */
+function tapCreatedFiles(body:ReadableStream<Uint8Array>|null,org:string|undefined,writer:string,account:ClaudeProviderAccountKey,conversation:string|undefined):ReadableStream<Uint8Array>|null{
+ if(!body||!org||!conversation)return body;
+ const decoder=new TextDecoder("latin1");const found=new Set<string>();let tail="";
+ return body.pipeThrough(new TransformStream<Uint8Array,Uint8Array>({
+  transform(chunk,controller){
+   controller.enqueue(chunk);
+   try{const text=tail+decoder.decode(chunk,{stream:true});for(const id of claudeCreatedFileIds(text))found.add(id);tail=text.slice(-80);}catch{}
+  },
+  async flush(){
+   if(!found.size)return;
+   try{await registerWriterFiles([...found],org,writer,account,conversation);}catch{}
+  },
+ }));
+}
 function filterClaudeModelCatalog(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.filter(entry => !isDisabledClaudeModel(entry) &&
@@ -749,7 +772,7 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
     if(quota)out.set("X-TRST-Messages-Remaining",String(quota.remaining));
     if(rpc) {
       for(const name of ["connect-content-encoding","connect-accept-encoding","connect-protocol-version","grpc-status","grpc-message"]){const value=upstream.headers.get(name);if(value)out.set(name,value);}
-      return new Response(upstream.body,{status:upstream.status,headers:out});
+      return new Response(tapCreatedFiles(upstream.body,route.org,writer,account,route.conversation),{status:upstream.status,headers:out});
     }
     // Stream tokens without buffering the completion; only owned conversation routes reach here.
     if (type.includes("text/event-stream")) {
@@ -762,7 +785,7 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
         return new Response(withoutBlockedConnectorEvents(raw), { status: upstream.status, headers: out });
       }
       if (route.kind !== "conversation") return plain(502, "Unexpected Claude stream");
-      return new Response(upstream.body, { status: upstream.status, headers: out });
+      return new Response(tapCreatedFiles(upstream.body,route.org,writer,account,route.conversation), { status: upstream.status, headers: out });
     }
     if ([204, 205, 304].includes(upstream.status) || request.method === "HEAD")
       return new Response(null, { status: upstream.status, headers: out });
@@ -783,6 +806,10 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
       try { uploaded = JSON.parse(text); } catch { return plain(502, "Invalid Claude upload response"); }
       if (!await registerWriterFiles(claudeUploadedFileIds(uploaded), route.org, writer, account, route.conversation))
         return plain(503, "Could not save your file privately. Try again.");
+    }
+    if (route.kind==="conversation"&&upstream.ok&&route.org&&route.conversation&&request.method==="GET"&&type.includes("json")){
+      const created=claudeCreatedFileIds(text);
+      if(created.length)await registerWriterFiles(created,route.org,writer,account,route.conversation);
     }
     if (type.includes("json")) {
       let payload: any;
