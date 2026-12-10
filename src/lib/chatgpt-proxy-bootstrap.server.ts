@@ -1,7 +1,10 @@
+import { chatGptStrictBrowserPrivacy } from "./chatgpt-privacy-policy";
+
 export function chatgptProxyBootstrapResponse(
   proxyBase = "/api/chatgpt-proxy",
 ) {
   const proxyBaseJson = JSON.stringify(proxyBase);
+  const strictJson = JSON.stringify(chatGptStrictBrowserPrivacy());
   const assetHosts = JSON.stringify(
     Array.from(
       new Set(
@@ -20,6 +23,7 @@ export function chatgptProxyBootstrapResponse(
   );
   const script = String.raw`(() => {
   const PROXY = ${proxyBaseJson};
+  const STRICT = ${strictJson};
   const MAIN = "https://chatgpt.com";
   const ASSET_HOSTS = new Set(${assetHosts});
 
@@ -32,6 +36,7 @@ export function chatgptProxyBootstrapResponse(
           ? value.href
           : String(value);
       const u = new URL(raw, window.location.href);
+      if (u.protocol === "data:" || u.protocol === "blob:") return raw;
 
       if (u.origin === window.location.origin && u.pathname.startsWith(PROXY)) {
         return raw;
@@ -45,9 +50,9 @@ export function chatgptProxyBootstrapResponse(
       if (u.origin === window.location.origin && u.pathname.startsWith("/")) {
         return PROXY + u.pathname + u.search + u.hash;
       }
-      return raw;
+      return STRICT ? null : raw;
     } catch {
-      return value;
+      return STRICT ? null : value;
     }
   }
 
@@ -55,17 +60,62 @@ export function chatgptProxyBootstrapResponse(
   window.fetch = (input, init) => {
     if (input instanceof Request) {
       const mapped = mapUrl(input);
+      if (mapped === null) return Promise.reject(new TypeError("External connection blocked by OneClick privacy."));
       if (mapped !== input.url) input = new Request(mapped, input);
     } else {
       input = mapUrl(input);
+      if (input === null) return Promise.reject(new TypeError("External connection blocked by OneClick privacy."));
     }
     return nativeFetch(input, init);
   };
 
   const nativeOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function(method, url, ...rest) {
-    return nativeOpen.call(this, method, mapUrl(url), ...rest);
+    const mapped = mapUrl(url);
+    if (mapped === null) throw new DOMException("External connection blocked by OneClick privacy.", "SecurityError");
+    return nativeOpen.call(this, method, mapped, ...rest);
   };
+
+  if (STRICT) {
+    const beacon = navigator.sendBeacon?.bind(navigator);
+    if (beacon) navigator.sendBeacon = (url, data) => {
+      const mapped = mapUrl(url);
+      return mapped === null ? false : beacon(mapped, data);
+    };
+    for (const name of ["EventSource", "Worker", "SharedWorker"]) {
+      const Native = window[name];
+      if (!Native) continue;
+      const Scoped = function(url, ...args) {
+        const mapped = mapUrl(url);
+        if (mapped === null) throw new DOMException("External connection blocked by OneClick privacy.", "SecurityError");
+        return Reflect.construct(Native, [mapped, ...args]);
+      };
+      Object.setPrototypeOf(Scoped, Native);
+      Scoped.prototype = Native.prototype;
+      window[name] = Scoped;
+    }
+    // No transparent WebSocket relay is installed by the HTTP proxy. Fail
+    // explicitly rather than leaking a direct connection or pretending it opened.
+    const NativeSocket = window.WebSocket;
+    if (NativeSocket) {
+      const ScopedSocket = function(url, ...args) {
+        const u = new URL(String(url), location.href);
+        if (u.origin !== location.origin.replace(/^http/, "ws"))
+          throw new DOMException("Realtime transport requires a private relay.", "SecurityError");
+        return Reflect.construct(NativeSocket, [url, ...args]);
+      };
+      Object.setPrototypeOf(ScopedSocket, NativeSocket);
+      ScopedSocket.prototype = NativeSocket.prototype;
+      window.WebSocket = ScopedSocket;
+    }
+    // An already installed service worker has its own networking context.
+    // Strict mode cannot certify that context; do not silently reuse it.
+    if (navigator.serviceWorker) {
+      navigator.serviceWorker.register = () => Promise.reject(
+        new DOMException("Service workers require a privacy-reviewed transport.", "SecurityError")
+      );
+    }
+  }
 
   document.addEventListener("click", (event) => {
     const anchor = event.target && event.target.closest
@@ -75,6 +125,7 @@ export function chatgptProxyBootstrapResponse(
     const raw = anchor.getAttribute("href") || "";
     if (!raw || raw.startsWith("#")) return;
     const mapped = mapUrl(raw);
+    if (mapped === null) { event.preventDefault(); return; }
     if (mapped && mapped !== raw) anchor.setAttribute("href", mapped);
   }, true);
 
@@ -84,6 +135,7 @@ export function chatgptProxyBootstrapResponse(
     const action = form.getAttribute("action");
     if (!action) return;
     const mapped = mapUrl(action);
+    if (mapped === null) { event.preventDefault(); return; }
     if (mapped && mapped !== action) form.setAttribute("action", mapped);
   }, true);
 
@@ -114,3 +166,4 @@ export function chatgptProxyBootstrapResponse(
     },
   });
 }
+

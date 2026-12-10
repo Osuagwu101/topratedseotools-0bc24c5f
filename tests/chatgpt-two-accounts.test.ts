@@ -1,5 +1,6 @@
 import {strict as assert} from "node:assert";
 import {mock} from "bun:test";
+import vm from "node:vm";
 import {encryptChatGptSession,decryptChatGptSession,normaliseChatGptSession} from "../src/lib/chatgpt-session.server";
 process.env.CHATGPT_SESSION_ENCRYPTION_KEY="11".repeat(32);
 process.env.CHATGPT_PROXY_PUBLIC_ORIGIN="https://chatgpt.topratedseotools.com";
@@ -32,7 +33,16 @@ globalThis.fetch=(async(input:any,init:any)=>{
 function req(i:number,path="/",body?:object){return new Request(origin+path,{method:body?"POST":"GET",headers:{Cookie:"trst_cg_proxy="+String(i+1).repeat(43)+"; trst_cg_device="+String(i+1).repeat(32),Origin:origin,Accept:"text/html","Content-Type":"application/json",Authorization:"Bearer forged-client-token"},body:body?JSON.stringify(body):undefined});}
 try{
  const pages=await Promise.all([handle(req(0)),handle(req(1))]);assert.deepEqual(pages.map(p=>p.status),[200,200]);
- const html=await Promise.all(pages.map(p=>p.text()));assert(html.every(t=>t.includes("trstChatGptAccount")));assert.notEqual(html[0],html[1]);
+ const html=await Promise.all(pages.map(p=>p.text()));
+ assert(html.every(t=>t.includes("removeItem('trstChatGptAccount')")));
+ assert(html.every(t=>!t.includes("localStorage.setItem")), "Do not persist a writer-derived marker");
+ const resetting=req(0);
+ resetting.headers.set("Cookie",req(0).headers.get("Cookie")+"; trst_cg_storage_reset=1");
+ const resetPage=await handle(resetting);const resetHtml=await resetPage.text();
+ const cleared:string[]=[];
+ vm.runInNewContext(resetHtml.split("<script>")[1].split("</script>")[0],{localStorage:{clear(){cleared.push("local")}},sessionStorage:{clear(){cleared.push("session")}}});
+ assert.deepEqual(cleared,["local","session"]);
+ assert.match(resetPage.headers.get("set-cookie")??"",/trst_cg_storage_reset=;.*Max-Age=0/);
  assert(calls.some(c=>c.account===1&&c.auth==="Bearer server-token-account-1"));assert(calls.some(c=>c.account===2&&c.auth==="Bearer server-token-account-2"));assert(!calls.some(c=>c.auth==="Bearer forged-client-token"));
  const streamed=await Promise.all([handle(req(0,"/backend-api/f/conversation",{conversation_id:null})),handle(req(1,"/backend-api/f/conversation",{conversation_id:null}))]);
  await Promise.all(streamed.map(r=>r.text()));assert.equal(owners.length,2);assert.equal(owners[0].provider_account_key,"account_1");assert.equal(owners[1].provider_account_key,"account_2");

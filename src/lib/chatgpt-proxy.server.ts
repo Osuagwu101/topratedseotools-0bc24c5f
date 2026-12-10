@@ -1,5 +1,11 @@
 import { fetchWithNetworkRetry, networkErrorCode } from "./chatgpt-upstream-retry";
 import {
+  CHATGPT_PROTOCOL_HEADERS, ChatGptPrivacyPayloadError, chatGptPrivacyCsp,
+  chatGptStrictBrowserPrivacy, isChatGptTelemetryPath,
+  sanitizeChatGptQuery, sanitizeChatGptRequestBody,
+} from "./chatgpt-privacy-policy";
+import { relayChatGptContent, rewriteChatGptContentLinks } from "./chatgpt-content-relay.server";
+import {
   CHATGPT_ACCESS_NOTICE_HEADER,
   chatGptAccessMessage,
   chatGptAccessNoticeHtml,
@@ -71,6 +77,7 @@ export const CHATGPT_PROXY_BASE = "/api/chatgpt-proxy";
 export const CHATGPT_LANDING_PATH = "/";
 export const CHATGPT_UPSTREAM_ORIGIN = "https://chatgpt.com";
 export const CHATGPT_PROXY_COOKIE = "trst_cg_proxy";
+const CHATGPT_STORAGE_RESET_COOKIE = "trst_cg_storage_reset";
 export const CHATGPT_HANDOFF_TTL_SECONDS = 60;
 const MAX_REQUEST_BYTES = 50 * 1024 * 1024;
 
@@ -677,6 +684,7 @@ async function exchangeLaunchTicket(request: Request, ticket: string) {
     proxyCookie(sessionToken, sessionExpiresAt, cookiePath),
   );
   headers.append("Set-Cookie", deviceCookie(deviceFingerprint, cookiePath));
+  headers.append("Set-Cookie", CHATGPT_STORAGE_RESET_COOKIE + "=1; Path=" + cookiePath + "; Max-Age=300; HttpOnly; Secure; SameSite=Lax");
   return new Response(null, { status: 302, headers });
 }
 
@@ -827,9 +835,7 @@ export function buildChatGPTUpstreamUrl(
   const target = new URL(targetOrigin);
   target.pathname = targetPath.startsWith("/") ? targetPath : `/${targetPath}`;
   target.search = incoming.search;
-  target.searchParams.delete("ticket");
-  target.searchParams.delete("trst_resume");
-  return target;
+  return sanitizeChatGptQuery(target);
 }
 
 export function rewriteChatGPTLocation(
@@ -854,17 +860,8 @@ export function rewriteChatGPTLocation(
 // `Authorization: Bearer <accessToken>` (obtained from /api/auth/session) and
 // attaches device, client-version and sentinel headers. The session cookie
 // alone is rejected with 401, so these must pass through to chatgpt.com.
-const CHATGPT_FORWARDED_HEADER_PREFIXES = ["oai-", "openai-sentinel-", "x-openai-"];
-
 export function isForwardedChatGPTClientHeader(name: string) {
-  const lower = name.toLowerCase();
-  if (lower === "oai-device-id") return false;
-  return (
-    lower === "authorization" ||
-    lower === "chatgpt-project-id" ||
-    lower === "chatgpt-conv-owner-id" ||
-    CHATGPT_FORWARDED_HEADER_PREFIXES.some((prefix) => lower.startsWith(prefix))
-  );
+  return CHATGPT_PROTOCOL_HEADERS.has(name.toLowerCase());
 }
 
 /**
@@ -907,15 +904,11 @@ export function upstreamHeaders(
   const h = new Headers();
   const copy = [
     "accept",
-    "accept-language",
     "content-type",
     "if-none-match",
     "if-modified-since",
     "range",
     "rsc",
-    "next-router-state-tree",
-    "next-router-prefetch",
-    "next-url",
     "purpose",
     "x-nextjs-data",
     "sec-fetch-dest",
@@ -936,35 +929,14 @@ export function upstreamHeaders(
     }
   }
 
-  if (!h.has("Accept-Language")) h.set("Accept-Language", "en-US,en;q=0.9");
+  // Service language, never a copy of the writer's language/fingerprint.
+  h.set("Accept-Language", "en-US,en;q=0.9");
   h.set("Accept-Encoding", "identity");
   h.set("Origin", targetOrigin);
 
-  const incomingReferer = request.headers.get("referer");
-  let referer = `${targetOrigin}/`;
-  if (incomingReferer) {
-    try {
-      const r = new URL(incomingReferer);
-      r.searchParams.delete("trst_resume");
-      const proxiedPath =
-        proxyBase === ""
-          ? r.pathname
-          : r.pathname.startsWith(proxyBase)
-            ? r.pathname.slice(proxyBase.length)
-            : "";
-      if (proxiedPath) {
-        const hostPrefix = proxiedPath.match(/^\/__host\/([^/]+)(\/.*)?$/);
-        if (hostPrefix && `https://${hostPrefix[1]}` === targetOrigin) {
-          referer = targetOrigin + (hostPrefix[2] || "/") + r.search;
-        } else if (!hostPrefix && targetOrigin === CHATGPT_UPSTREAM_ORIGIN) {
-          referer = targetOrigin + (proxiedPath || "/") + r.search;
-        }
-      }
-    } catch {
-      /* use upstream root */
-    }
-  }
-  h.set("Referer", referer);
+  // Conversation/file ownership is validated separately. Writer navigation and
+  // local launch/resume tokens must not be copied into an upstream referrer.
+  h.set("Referer", `${targetOrigin}/`);
   // Writer device metadata stays inside TopRated. Do not substitute another device identity.
   if (includeMasterCookie) h.set("Cookie", cookieHeader);
   return h;
@@ -978,6 +950,12 @@ function standardHeaders(contentType?: string) {
     "X-Robots-Tag": "noindex, nofollow, noarchive",
   });
   if (contentType) h.set("Content-Type", contentType);
+  // Worker responses need their own CSP too; an HTML-only policy would leave
+  // same-origin worker fetches outside the document's containment.
+  if (chatGptStrictBrowserPrivacy()) {
+    h.set("Content-Security-Policy", chatGptPrivacyCsp());
+    h.set("Permissions-Policy", "geolocation=(), accelerometer=(), gyroscope=(), magnetometer=(), usb=(), serial=(), bluetooth=(), browsing-topics=()");
+  }
   return h;
 }
 
@@ -1096,6 +1074,15 @@ export async function handleChatGPTProxyRequest(request: Request) {
       ? url.pathname.slice(CHATGPT_PROXY_BASE.length)
       : "";
 
+  const contentOwner = {
+    userId: String(proxySession.user_id), sessionId: String(proxySession.id),
+    account: String(proxySession.provider_account_key), readOnly: !!proxySession.diagnostic_session_id,
+  };
+  if (chatGptStrictBrowserPrivacy()) {
+    const content = await relayChatGptContent(request, suffix, contentOwner, body);
+    if (content) return content;
+  }
+
   // Diagnostic sessions can inspect owned history, but cannot send messages,
   // upload files, rename/delete chats, or continue an archived conversation.
   if (proxySession.diagnostic_session_id && !["GET", "HEAD", "OPTIONS"].includes(request.method)
@@ -1129,6 +1116,20 @@ export async function handleChatGPTProxyRequest(request: Request) {
     targetPath,
     targetOrigin,
   );
+
+  if (targetOrigin === CHATGPT_UPSTREAM_ORIGIN) {
+    // Optional telemetry intake must not receive writer metadata. This never
+    // intercepts sentinel/auth requirements or fabricates a verification result.
+    if (isChatGptTelemetryPath(target.pathname)) {
+      return new Response(null, { status: 204, headers: standardHeaders() });
+    }
+    try {
+      body = sanitizeChatGptRequestBody(body, request.headers.get("content-type") ?? "", target.pathname);
+    } catch (error) {
+      if (error instanceof ChatGptPrivacyPayloadError) return jsonResponse({ detail: error.message }, 400);
+      return unavailable(request);
+    }
+  }
 
   if (
     targetOrigin === CHATGPT_UPSTREAM_ORIGIN &&
@@ -1505,6 +1506,15 @@ export async function handleChatGPTProxyRequest(request: Request) {
 
   const contentType =
     upstream.headers.get("content-type") ?? "application/octet-stream";
+  // Content links stay bound to this writer/session/account; the browser does
+  // not connect directly to the provider's signed upload/download storage.
+  const rewriteForWriter = (text: string, type: string) => {
+    if (chatGptStrictBrowserPrivacy() && upstream.ok && isChatGptOrigin && type.includes("application/json")) {
+      try { text = JSON.stringify(rewriteChatGptContentLinks(JSON.parse(text), contentOwner, proxyBase)); }
+      catch { throw new Error("Provider file links could not be scoped privately."); }
+    }
+    return rewriteChatGPTBody(text, type, proxyBase, publicOrigin);
+  };
   const headers = standardHeaders(contentType);
   for (const name of [
     "content-disposition",
@@ -1525,7 +1535,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
       const savedResponse = await savedConversationRead();
       if (savedResponse) return savedResponse;
     }
-    return new Response(rewriteChatGPTBody(text,contentType,proxyBase,publicOrigin),{status:upstream.status,headers});
+    return new Response(rewriteForWriter(text,contentType),{status:upstream.status,headers});
   }
 
   if (request.method === "HEAD") {
@@ -1625,10 +1635,13 @@ export async function handleChatGPTProxyRequest(request: Request) {
       const savedResponse = await savedConversationRead();
       if (savedResponse) return savedResponse;
     }
-    let rewritten = rewriteChatGPTBody(text, contentType, proxyBase, publicOrigin);
+    let rewritten = rewriteForWriter(text, contentType);
     if(contentType.includes("text/html") && isChatGptOrigin){
-      const marker=hashChatGPTProxyToken("project-isolation-v2:"+writerId+":"+account).slice(0,24);
-      const script="<script>(()=>{try{const m="+JSON.stringify(marker)+";if(localStorage.getItem('trstChatGptAccount')!==m){localStorage.clear();sessionStorage.clear();localStorage.setItem('trstChatGptAccount',m)}}catch{}})();</script>";
+      const reset = parseCookieHeader(request).get(CHATGPT_STORAGE_RESET_COOKIE) === "1";
+      const script = reset
+        ? "<script>(()=>{try{localStorage.clear();sessionStorage.clear()}catch{}})();</script>"
+        : "<script>(()=>{try{localStorage.removeItem('trstChatGptAccount')}catch{}})();</script>";
+      if (reset) headers.append("Set-Cookie", CHATGPT_STORAGE_RESET_COOKIE + "=; Path=" + proxyCookiePathForRequest(request) + "; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
       rewritten=rewritten.replace(/<head([^>]*)>/i,m=>m+script+(durable?historyBootstrap(proxyBase):''));
       if (proxySession.diagnostic_session_id) rewritten = rewritten.replace(/<\/body>/i, DIAGNOSTIC_NOTICE + '</body>');
     }
@@ -1695,4 +1708,5 @@ export async function handleChatGPTProxyRequest(request: Request) {
     headers,
   });
 }
+
 
