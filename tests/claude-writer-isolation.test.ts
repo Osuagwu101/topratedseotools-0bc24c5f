@@ -144,3 +144,20 @@ test("attachment and session shapes stay fail-closed",()=>{
  expect(()=>bad(f(1,cat(f(1,"admin_session"))),new Uint8Array())).toThrow();
  expect(()=>bad(f(19,"text payload"),new Uint8Array())).toThrow();
 });
+
+// Shapes captured on the live site on 10 Dec 2026 (existing chat, one .docx attached).
+test("attachment flags and chat settings are accepted in their observed form only",()=>{
+ const file="d2ff1672-b155-46d6-b0ef-4f08504ffc6e";
+ const flag=(n:number,v=1)=>cat(vi(n*8),vi(v));
+ const attach=f(4,cat(f(1,file),f(2,"upload-test.docx"),flag(3,36411),f(4,"/files/x")));
+ const msg=cat(f(1,cat(f(1,cat(f(1,"sess_eng5f11ac2b974d"),flag(2))),f(2,conv),flag(19))),f(2,cat(f(1,human),f(2,assistant),f(3,"What is in this document?"),attach,f(12,"Africa/Lagos"),f(13,"en-GB"),flag(18),flag(54),flag(59),flag(63))));
+ expect(inspectClaudeWriterRpc(path+"PerformAction",msg,"application/proto",null).fileIds).toEqual([file]);
+ const conf=(settings:Uint8Array)=>inspectClaudeWriterRpc(path+"PerformAction",cat(f(1,f(2,conv)),f(15,settings.length?f(1,settings):new Uint8Array())),"application/proto",null);
+ expect(conf(new Uint8Array()).kind).toBe("configure");
+ expect(conf(cat(f(12,"Africa/Lagos"),f(13,"en-GB"),flag(18))).fileIds).toEqual([]);
+ expect(conf(cat(f(4,f(1,file)),f(12,"Africa/Lagos"),f(13,"en-GB"),flag(18))).fileIds).toEqual([file]);
+ expect(()=>conf(f(12,"Africa/Lagos; drop"))).toThrow();
+ expect(()=>conf(f(4,f(1,"project"))) ).toThrow();
+ expect(()=>conf(f(9,"x"))).toThrow();
+ expect(()=>inspectClaudeWriterRpc(path+"PerformAction",cat(f(1,f(2,conv)),f(2,cat(f(1,human),f(2,assistant),f(3,"hi"),f(59,"data")))),"application/proto",null)).toThrow();
+});

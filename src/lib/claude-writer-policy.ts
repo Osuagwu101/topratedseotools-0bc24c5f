@@ -41,7 +41,9 @@ export function inspectClaudeWriterRpc(path:string,body:Uint8Array,contentType:s
  if(Number(!!send)+Number(!!configure)!==1)throw Error("Unsupported Claude action");
  const action=send??configure!;if(action.wire!==2)throw Error("Invalid action");
  if(send){
-  const a=readClaudeProto(send.value);allow(a,[1,2,3,4,7,8,12,13,18,21,38,54]);
+  const a=readClaudeProto(send.value);allow(a,[1,2,3,4,7,8,12,13,18,21,38,54,59,63]);
+  // 59 and 63 are on/off flags sent with attachments (observed 10 Dec 2026); never accepted as data.
+  for(const f of a.filter(f=>f.number===59||f.number===63))if(f.wire!==0)throw Error("Unsupported Claude feature");
   const messageId=uuid(one(a,1));uuid(one(a,2));
   if(!str(one(a,3)).trim())throw Error("Empty message");
   const model=verifyModel(one(a,7,false));
@@ -50,10 +52,16 @@ export function inspectClaudeWriterRpc(path:string,body:Uint8Array,contentType:s
   return {conversation,messageId,kind:"send" as const,model,fileIds};
  }
  const config=readClaudeProto(configure!.value);allow(config,[1]);
- const settings=readClaudeProto(one(config,1).value);allow(settings,[7,8]);
- verifyModel(one(settings,7,false));
+ // An empty settings update (observed 10 Dec 2026) changes nothing.
+ if(!config.length)return {conversation,messageId:undefined,kind:"configure" as const,model:undefined as string|undefined,fileIds:[] as string[]};
+ const settings=readClaudeProto(one(config,1).value);allow(settings,[4,7,8,12,13,18,21]);
+ const model=verifyModel(one(settings,7,false));
  verifyTextOptions(one(settings,8,false));
- return {conversation,messageId:undefined,kind:"configure" as const,model:undefined as string|undefined,fileIds:[] as string[]};
+ // 12/13: time zone and locale text; 18/21: flags; 4: {1: attached file id}, checked for ownership by the server.
+ for(const n of [12,13]){const t=one(settings,n,false);if(t&&!/^[A-Za-z0-9_+\/-]{1,64}$/.test(str(t)))throw Error("Invalid chat settings");}
+ for(const f of settings.filter(f=>f.number===18||f.number===21))if(f.wire!==0)throw Error("Invalid chat settings");
+ const fileIds=settings.filter(f=>f.number===4).map(f=>{if(f.wire!==2)throw Error("Invalid attachment");const x=readClaudeProto(f.value);allow(x,[1]);return uuid(one(x,1));});
+ return {conversation,messageId:undefined,kind:"configure" as const,model,fileIds};
 }
 function verifyClientSession(field:ProtoField|undefined){
  if(!field)return;if(field.wire!==2)throw Error("Invalid client session");
