@@ -445,6 +445,22 @@ function tapCreatedFiles(body:ReadableStream<Uint8Array>|null,org:string|undefin
   },
  }));
 }
+
+/** A file Claude just created may not be recorded yet. If it appears in the writer's own open chat, record it. */
+async function adoptCreatedFile(request:Request,route:{org?:string;file?:string},writer:string,account:ClaudeProviderAccountKey):Promise<boolean>{
+ try{
+  if(request.method!=="GET"||!route.org||!route.file)return false;
+  const conv=/\/chat\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(request.headers.get("referer")??"")?.[1]?.toLowerCase();
+  if(!conv||!await ownsConversation(conv,route.org,writer,account))return false;
+  const snapshot=await vaultSnapshot(account);
+  const target=new URL(`/api/organizations/${route.org}/chat_conversations/${conv}?tree=True&rendering_mode=messages&render_all_tools=true`,CLAUDE_APP_ORIGIN);
+  const res=await fetchClaudeProvider(target,{method:"GET",headers:claudeUpstreamHeaders(request,claudeCookieHeader(snapshot.state,target.pathname)),redirect:"manual",signal:request.signal},account);
+  if(!res.ok)return false;
+  const created=claudeCreatedFileIds(await res.text());
+  if(!created.includes(route.file.toLowerCase()))return false;
+  return await registerWriterFiles([route.file.toLowerCase()],route.org,writer,account,conv);
+ }catch{return false;}
+}
 function filterClaudeModelCatalog(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.filter(entry => !isDisabledClaudeModel(entry) &&
@@ -615,7 +631,7 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
       const firstMessage=((browser&&request.method==="POST"&&/\/completion$/.test(url.pathname))||(route.kind==="upload"&&route.upload==="wiggle"))&&route.org;
       if(!firstMessage||!await reserveWriterConversation(route.conversation,route.org!,writer,account))return json(404,{error:"Conversation not found"});
     }
-    if(route.kind==="file"&&route.file&&!await ownsFiles([route.file],writer,account,route.org))
+    if(route.kind==="file"&&route.file&&!await ownsFiles([route.file],writer,account,route.org)&&!await adoptCreatedFile(request,route,writer,account))
       return json(404,{error:"File not found"});
     let body: string | ArrayBuffer | undefined;
     let createId: string | undefined;
