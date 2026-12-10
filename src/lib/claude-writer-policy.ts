@@ -23,33 +23,54 @@ export function inspectClaudeWriterRpc(path:string,body:Uint8Array,contentType:s
   const length=new DataView(body.buffer,body.byteOffset,body.byteLength).getUint32(1);
   if(length!==body.length-5)throw Error("Invalid stream frame");
   const fields=readClaudeProto(body.subarray(5));allow(fields,[1,2,3,4,5,6,8,15]);
-  return {conversation:uuid(one(fields,1)) as string|undefined,messageId:undefined,kind:"read" as const,model:undefined as string|undefined};
+  return {conversation:uuid(one(fields,1)) as string|undefined,messageId:undefined,kind:"read" as const,model:undefined as string|undefined,fileIds:[] as string[]};
  }
  if(path.endsWith("/GetNewConversationDefaults")){
   if(contentType.split(";")[0]!=="application/proto"||body.length>4096)throw Error("Invalid defaults request");
   readClaudeProto(body);
-  return {conversation:undefined as string|undefined,messageId:undefined,kind:"read" as const,model:undefined as string|undefined};
+  return {conversation:undefined as string|undefined,messageId:undefined,kind:"read" as const,model:undefined as string|undefined,fileIds:[] as string[]};
  }
  if(!path.endsWith("/PerformAction")||contentType.split(";")[0]!=="application/proto")throw Error("Unsupported Claude RPC");
  const fields=readClaudeProto(body);allow(fields,[1,2,15]);
  const header=one(fields,1);if(header.wire!==2)throw Error("Invalid action header");
- const h=readClaudeProto(header.value);allow(h,[1,2,3,7,14,15]);
+ const h=readClaudeProto(header.value);allow(h,[1,2,3,7,14,15,19]);
+ // Dec 2026: messages with attachments add a client session marker {1:"sess_…",2:n} and a numeric field 19.
+ verifyClientSession(one(h,1,false));
+ for(const f of h.filter(f=>f.number===19))if(f.wire!==0)throw Error("Unsupported Claude feature");
  const conversation=uuid(one(h,2)),send=one(fields,2,false),configure=one(fields,15,false);
  if(Number(!!send)+Number(!!configure)!==1)throw Error("Unsupported Claude action");
  const action=send??configure!;if(action.wire!==2)throw Error("Invalid action");
  if(send){
-  const a=readClaudeProto(send.value);allow(a,[1,2,3,7,8,12,13,18,21,38,54]);
+  const a=readClaudeProto(send.value);allow(a,[1,2,3,4,7,8,12,13,18,21,38,54]);
   const messageId=uuid(one(a,1));uuid(one(a,2));
   if(!str(one(a,3)).trim())throw Error("Empty message");
   const model=verifyModel(one(a,7,false));
   verifyTextOptions(one(a,8,false));
-  return {conversation,messageId,kind:"send" as const,model};
+  const fileIds=a.filter(f=>f.number===4).map(verifyAttachment);
+  return {conversation,messageId,kind:"send" as const,model,fileIds};
  }
  const config=readClaudeProto(configure!.value);allow(config,[1]);
  const settings=readClaudeProto(one(config,1).value);allow(settings,[7,8]);
  verifyModel(one(settings,7,false));
  verifyTextOptions(one(settings,8,false));
- return {conversation,messageId:undefined,kind:"configure" as const};
+ return {conversation,messageId:undefined,kind:"configure" as const,model:undefined as string|undefined,fileIds:[] as string[]};
+}
+function verifyClientSession(field:ProtoField|undefined){
+ if(!field)return;if(field.wire!==2)throw Error("Invalid client session");
+ const f=readClaudeProto(field.value);allow(f,[1,2]);
+ if(!/^sess_[A-Za-z0-9]{1,64}$/.test(str(one(f,1))))throw Error("Invalid client session");
+ const n=one(f,2,false);if(n&&n.wire!==0)throw Error("Invalid client session");
+}
+/** An uploaded file attached to a message: {1:file id,2:name,3:size,4:storage reference}. Returns the file id;
+ * the server then requires that this writer uploaded it (claude_file_owners). */
+function verifyAttachment(field:ProtoField):string{
+ if(field.wire!==2)throw Error("Invalid attachment");
+ const f=readClaudeProto(field.value);allow(f,[1,2,3,4]);
+ const id=uuid(one(f,1));
+ const name=one(f,2,false);if(name&&(name.wire!==2||name.value.length>1024))throw Error("Invalid attachment");
+ const size=one(f,3,false);if(size&&size.wire!==0)throw Error("Invalid attachment");
+ const ref=one(f,4,false);if(ref&&(ref.wire!==2||ref.value.length>1024))throw Error("Invalid attachment");
+ return id;
 }
 function verifyModel(field:ProtoField|undefined):string|undefined{if(!field)return undefined;const m=readClaudeProto(field.value);allow(m,[2]);const model=str(one(m,2));if(!/^claude-[a-z0-9-]+$/.test(model))throw Error("Invalid model configuration");return model;}
 function verifyTextOptions(field:ProtoField|undefined){

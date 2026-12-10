@@ -630,6 +630,9 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
         return json(403,{error:"Fable and Opus are unavailable on Claude OneClick. Choose Sonnet or Haiku."});
        const org=(request.headers.get("x-organization-uuid")??"").toLowerCase();
        if(info.conversation&&!await reserveWriterConversation(info.conversation,org,writer,account))return json(404,{error:"Conversation not found"});
+       // Attached files must be this writer's own uploads on this account.
+       if(info.fileIds.length&&!await ownsFiles(info.fileIds,writer,account,org||undefined))
+        return json(404,{error:"File not found. Upload it again in this chat."});
        if(info.kind==="send"&&info.messageId)messageKey=hashClaudeProxyToken(info.conversation+":"+info.messageId);
 
        body=bytes;

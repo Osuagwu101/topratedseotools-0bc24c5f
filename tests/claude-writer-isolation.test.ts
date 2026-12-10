@@ -8,7 +8,7 @@ function cat(...parts:Uint8Array[]){const b=new Uint8Array(parts.reduce((n,p)=>n
 function f(n:number,v:string|Uint8Array){const b=typeof v==="string"?enc.encode(v):v;return cat(vi(n*8+2),vi(b.length),b);}
 function send(extra=new Uint8Array()){return cat(f(1,f(2,conv)),f(2,cat(f(1,human),f(2,assistant),f(3,"test message"),extra)));}
 const path="/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/";
-test("new text messages identify their conversation and message",()=>{expect(inspectClaudeWriterRpc(path+"PerformAction",send(),"application/proto",null)).toEqual({conversation:conv,messageId:human,kind:"send",model:undefined});});
+test("new text messages identify their conversation and message",()=>{expect(inspectClaudeWriterRpc(path+"PerformAction",send(),"application/proto",null)).toEqual({conversation:conv,messageId:human,kind:"send",model:undefined,fileIds:[]});});
 test("stream framing identifies conversation and rejects appended frames",()=>{const b=f(1,conv),frame=cat(new Uint8Array([0,0,0,0,b.length]),b);expect(inspectClaudeWriterRpc(path+"StreamTimeline",frame,"application/connect+proto",null).conversation).toBe(conv);expect(()=>inspectClaudeWriterRpc(path+"StreamTimeline",cat(frame,frame),"application/connect+proto",null)).toThrow();});
 test("duplicate conversation identifiers fail closed",()=>{expect(()=>inspectClaudeWriterRpc(path+"PerformAction",cat(f(1,cat(f(2,conv),f(2,human))),f(2,cat(f(1,human),f(2,assistant),f(3,"test")))),"application/proto",null)).toThrow();});
 test("unknown actions, attachments and compressed messages are rejected",()=>{
@@ -127,4 +127,20 @@ test("bootstrap keeps gated page-module file names but still blanks real secrets
  expect(out.gated_imports.shell.secret).toBe("abc123");
  expect(out.intercom_user_jwt).toBe("");
  expect(out.account.client_secret).toBe("");
+});
+
+// Shape observed on 10 Dec 2026 when a writer attaches upload-test.docx on Claude's new page.
+test("messages with uploaded files return the file ids for the ownership check",()=>{
+ const file="d2ff1672-b155-46d6-b0ef-4f08504ffc6e";
+ const attach=f(4,cat(f(1,file),f(2,"upload-test.docx"),vi(3*8),vi(36411),f(4,"/files/"+file+"/upload-test.docx")));
+ const header=cat(f(1,cat(f(1,"sess_engfa5cbfbbbbd1"),vi(2*8),vi(1))),f(2,conv),vi(19*8),vi(1));
+ const body=cat(f(1,header),f(2,cat(f(1,human),f(2,assistant),f(3,"What is in this document?"),attach)));
+ expect(inspectClaudeWriterRpc(path+"PerformAction",body,"application/proto",null).fileIds).toEqual([file]);
+});
+test("attachment and session shapes stay fail-closed",()=>{
+ const bad=(header:Uint8Array,extra:Uint8Array)=>inspectClaudeWriterRpc(path+"PerformAction",cat(f(1,cat(header,f(2,conv))),f(2,cat(f(1,human),f(2,assistant),f(3,"hi"),extra))),"application/proto",null);
+ expect(()=>bad(new Uint8Array(),f(4,cat(f(1,"not-a-uuid"))))).toThrow();
+ expect(()=>bad(new Uint8Array(),f(4,cat(f(1,human),f(9,"project"))))).toThrow();
+ expect(()=>bad(f(1,cat(f(1,"admin_session"))),new Uint8Array())).toThrow();
+ expect(()=>bad(f(19,"text payload"),new Uint8Array())).toThrow();
 });
