@@ -99,6 +99,8 @@ export const adminSaveQuillBotSession = createServerFn({ method: "POST" })
     // Revoke in-flight launch tickets/sessions so no writer is mid-launch
     // against a session we're about to replace.
     await admin.from("quillbot_proxy_sessions").update({ status: "revoked" }).in("status", ["issued", "active"]);
+    // A fresh login clears any open "QuillBot signed out the shared login" alert.
+    await admin.from("admin_alert_log").update({ resolved_at: now }).like("alert_key", "quillbot_signed_out:%").is("resolved_at", null);
 
     await logAdminActivity(context, {
       action: "quillbot.authorized_session_replace",

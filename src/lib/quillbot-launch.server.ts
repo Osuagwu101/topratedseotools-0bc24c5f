@@ -57,7 +57,7 @@ export function createQuillBotLaunchService(repo: LaunchRepository, now = () => 
     if (!(await repo.enabled()) || !source || !(await repo.sourceActive(user, source))) throw new QuillBotAccessError("Active QuillBot access is required.");
     const controls = await repo.controls(user);
     if (controls.status !== "active" || !validQuillBotAccount(controls.provider_account_key) || (assigned && assigned !== controls.provider_account_key)) throw new QuillBotAccessError("QuillBot access or account assignment changed.");
-    if (!(await repo.providerReady(controls.provider_account_key))) throw new QuillBotAccessError("Admin must refresh the assigned QuillBot session.", 503);
+    if (!(await repo.providerReady(controls.provider_account_key))) throw new QuillBotAccessError("QuillBot signed out our shared login. Admin has been alerted and will reconnect it soon. Please try again later.", 503);
     return controls;
   }
   return {
