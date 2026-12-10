@@ -446,19 +446,22 @@ function tapCreatedFiles(body:ReadableStream<Uint8Array>|null,org:string|undefin
  }));
 }
 
-/** A file Claude just created may not be recorded yet. If it appears in the writer's own open chat, record it. */
+/** A file Claude just created may not be recorded yet. If it appears in one of the writer's own recent chats, record it. */
 async function adoptCreatedFile(request:Request,route:{org?:string;file?:string},writer:string,account:ClaudeProviderAccountKey):Promise<boolean>{
  try{
   if(request.method!=="GET"||!route.org||!route.file)return false;
-  const conv=/\/chat\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(request.headers.get("referer")??"")?.[1]?.toLowerCase();
-  if(!conv||!await ownsConversation(conv,route.org,writer,account))return false;
+  const file=route.file.toLowerCase();
+  const {data,error}=await (supabaseAdmin as any).from("claude_conversation_owners").select("conversation_id").eq("user_id",writer).eq("organization_id",route.org).eq("provider_account_key",account).order("created_at",{ascending:false}).limit(8);
+  if(error||!data?.length)return false;
   const snapshot=await vaultSnapshot(account);
-  const target=new URL(`/api/organizations/${route.org}/chat_conversations/${conv}?tree=True&rendering_mode=messages&render_all_tools=true`,CLAUDE_APP_ORIGIN);
-  const res=await fetchClaudeProvider(target,{method:"GET",headers:claudeUpstreamHeaders(request,claudeCookieHeader(snapshot.state,target.pathname)),redirect:"manual",signal:request.signal},account);
-  if(!res.ok)return false;
-  const created=claudeCreatedFileIds(await res.text());
-  if(!created.includes(route.file.toLowerCase()))return false;
-  return await registerWriterFiles([route.file.toLowerCase()],route.org,writer,account,conv);
+  for(const row of data){
+   const conv=String(row.conversation_id).toLowerCase();
+   const target=new URL(`/api/organizations/${route.org}/chat_conversations/${conv}?tree=True&rendering_mode=messages&render_all_tools=true`,CLAUDE_APP_ORIGIN);
+   const res=await fetchClaudeProvider(target,{method:"GET",headers:claudeUpstreamHeaders(request,claudeCookieHeader(snapshot.state,target.pathname)),redirect:"manual",signal:request.signal},account);
+   if(!res.ok)continue;
+   if(claudeCreatedFileIds(await res.text()).includes(file))return await registerWriterFiles([file],route.org,writer,account,conv);
+  }
+  return false;
  }catch{return false;}
 }
 function filterClaudeModelCatalog(value: unknown): unknown {
