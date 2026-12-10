@@ -55,6 +55,9 @@ jobs:
       - name: Turnitin download filenames
         run: node --experimental-strip-types --test tests/turnitin-file-download.test.mjs
 
+      - name: ChatGPT new-writer account choice
+        run: bun tests/chatgpt-new-writer-account.test.ts
+
       - name: ChatGPT access notice test
         run: bun tests/chatgpt-access-notice.test.ts
 
