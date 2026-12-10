@@ -38,7 +38,7 @@ assert.equal(new TextDecoder().decode(sanitizeChatGptRequestBody(form, "applicat
 for (const path of ["/ces/v1/telemetry/intake", "/backend-api/telemetry", "/backend-anon/client-events"]) assert(isChatGptTelemetryPath(path));
 for (const path of ["/backend-api/sentinel/chat-requirements", "/backend-api/conversation", "/backend-api/files", "/backend-api/telemetry-models"]) assert(!isChatGptTelemetryPath(path));
 for (const name of ["oai-device-id", "oai-audit-user-id", "x-openai-fingerprint", "oai-session-id", "oai-language"]) assert(!CHATGPT_PROTOCOL_HEADERS.has(name));
-for (const name of ["authorization", "oai-client-version", "openai-sentinel-proof-token", "openai-sentinel-turnstile-token"]) assert(CHATGPT_PROTOCOL_HEADERS.has(name));
+for (const name of ["authorization", "oai-client-version", "openai-sentinel-proof-token", "openai-sentinel-turnstile-token", "openai-sentinel-chat-requirements-prepare-token"]) assert(CHATGPT_PROTOCOL_HEADERS.has(name));
 const pollution = JSON.parse('{"__proto__":{"polluted":true},"metadata":{"device_id":"remove"},"prompt":"keep"}');
 sanitizeChatGptMetadata(pollution); assert.equal(({} as any).polluted, undefined);
 assert(chatGptPrivacyCsp().includes("connect-src 'self'"));

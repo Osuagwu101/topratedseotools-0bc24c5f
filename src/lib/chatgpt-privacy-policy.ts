@@ -27,7 +27,7 @@ const LOCAL_QUERY_KEYS = new Set(["ticket", "trstresume", "trsthistoryresume"]);
 export const CHATGPT_PROTOCOL_HEADERS = new Set([
   "authorization", "chatgpt-project-id", "chatgpt-conv-owner-id",
   "oai-client-version", "oai-client-build-number", "oai-client-type",
-  "openai-sentinel-chat-requirements-token", "openai-sentinel-proof-token",
+  "openai-sentinel-chat-requirements-token", "openai-sentinel-chat-requirements-prepare-token", "openai-sentinel-proof-token",
   "openai-sentinel-turnstile-token", "openai-sentinel-arkose-token",
 ]);
 
