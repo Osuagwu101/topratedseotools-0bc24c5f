@@ -1,6 +1,7 @@
 /* Phase 4 — ChatGPT device/access hardening. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { newWriterChatGptAccount } from "./chatgpt-new-writer-account";
 
 export interface ChatGptUserControls {
   user_id: string;
@@ -81,10 +82,12 @@ export async function ensureChatGptUserControls(
   if (readError) throw new Error(readError.message);
   if (existing) return existing as ChatGptUserControls;
 
+  const account = await newWriterChatGptAccount(supabaseAdmin as any);
   const { data, error } = await (supabaseAdmin as any)
     .from("chatgpt_user_controls")
     .insert({
       user_id: userId,
+      ...(account ? { provider_account_key: account } : {}),
       status: "active",
       device_limit: CHATGPT_DEFAULT_DEVICE_LIMIT,
     })
