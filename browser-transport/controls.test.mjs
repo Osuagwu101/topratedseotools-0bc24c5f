@@ -6,3 +6,40 @@ test('only observed provider processing and bootstrap routes allowed',()=>{asser
 
 test('history ownership and helper binding are enforced',()=>{const d=mkdtempSync(join(tmpdir(),'qb-'));const s=new WriterStore(join(d,'db'));assert.equal(s.status('fresh').daily_limit,null);s.saveHistory('a','encrypted-a','hash-a');assert.equal(s.history('a').length,1);assert.equal(s.history('b').length,0);const op=s.reserve('a','One original sentence.');assert.equal(s.validate('a',op,'One original sentence.','/api/paraphraser/single-paraphrase/2'),true);s.recordOutput('a',op,{data:[{paras_3:[{alt:'One revised sentence.'}]}]});assert.equal(s.helper('a',op,'/api/paraphraser/single-flip',{text:'Unrelated sentence.',alt:'One revised sentence.',mode:2}),false);assert.equal(s.helper('b',op,'/api/paraphraser/single-flip',{text:'One original sentence.',alt:'One revised sentence.',mode:2}),false);assert.equal(s.helper('a',op,'/api/paraphraser/single-flip',{text:'One original sentence.',alt:'One revised sentence.',mode:2}),true);s.db.close();rmSync(d,{recursive:true});});
 test('no daily limit unless Admin sets one, and clearing restores unlimited',()=>{const d=mkdtempSync(join(tmpdir(),'qb-'));const s=new WriterStore(join(d,'db'));const u='00000000-0000-4000-8000-000000000009';for(let i=0;i<60;i++)assert.ok(s.reserve(u,'t'+i));assert.equal(s.status(u).used,60);s.setLimit(u,60);assert.equal(s.reserve(u,'over'),null);s.setLimit(u,null);assert.equal(s.status(u).daily_limit,null);assert.ok(s.reserve(u,'again'));s.db.close();rmSync(d,{recursive:true});});
+
+test("workspace recovery routes writers back to the dashboard and offers retry", async () => {
+  const { workspaceError } = await import("../runtime/workspace.mjs");
+  const denied = workspaceError(401);
+  assert.equal(denied.status, 401);
+  assert.equal(denied.headers.get("cache-control"), "no-store");
+  assert.match(await denied.text(), /Open writer dashboard/);
+  assert.match(await workspaceError(503, true).text(), /href="\/">Retry/);
+});
+
+test("a stalled workspace check has a bounded deadline", async () => {
+  const { withinWorkspaceDeadline } = await import("../runtime/workspace.mjs");
+  assert.equal(await withinWorkspaceDeadline(Promise.resolve("ready")), "ready");
+  await assert.rejects(withinWorkspaceDeadline(new Promise(() => {}), 5), /timed out/);
+});
+
+test("a visible writer editor opens only after verified auth, without React internals", async () => {
+  const { isQuillBotEditorReady } = await import("./writer-bootstrap.mjs");
+  const editor = { isConnected: true, getClientRects: () => [{}], matches: () => false };
+  assert.equal(isQuillBotEditorReady(true, editor), true);
+  assert.equal(isQuillBotEditorReady(false, editor), false);
+  assert.equal(isQuillBotEditorReady(true, undefined), false);
+  assert.equal(isQuillBotEditorReady(true, { ...editor, getClientRects: () => [] }), false);
+  assert.equal(isQuillBotEditorReady(true, { ...editor, matches: () => true }), false);
+});
+
+test("native workspace respects upstream retry intervals and displays recovery", async () => {
+  const { retryAfterSeconds, workspaceChallenge } = await import("../runtime/workspace.mjs");
+  const now = Date.parse("2026-12-09T05:00:00Z");
+  assert.equal(retryAfterSeconds("120", now), 120);
+  assert.equal(retryAfterSeconds("Wed, 09 Dec 2026 05:02:00 GMT", now), 120);
+  assert.equal(retryAfterSeconds(null, now), 60);
+  const result = workspaceChallenge(34);
+  assert.equal(result.status, 429);
+  assert.equal(result.headers.get("retry-after"), "34");
+  assert.match(await result.text(), /Try again in 34 seconds/);
+});

@@ -1,3 +1,4 @@
+import { workspaceError, withinWorkspaceDeadline, retryAfterSeconds, workspaceChallenge } from './workspace.mjs';
 import {createHash} from 'node:crypto';
 import {adaptClient,CLIENT_AUTH_PATH} from '../browser-transport/client-auth-adapter.mjs';
 import {bootstrapPrelude} from '../browser-transport/writer-bootstrap.mjs';
@@ -73,6 +74,7 @@ async function loadProvider(account) {
 }
 const startPage = fs.readFileSync(fileURLToPath(new URL("./start.html", import.meta.url)), "utf8").replaceAll('QuillBot Plagiarism Checker','QuillBot OneClick').replaceAll('Open Plagiarism Checker','Open QuillBot').replaceAll('to open the official QuillBot plagiarism checker','to open QuillBot').replace('QuillBot opens on its official website. Sign in with your own QuillBot account there; QuillBot manages the monthly word allowance.','Your assigned Premium session opens after access verification.');
 const adminPage = fs.readFileSync(fileURLToPath(new URL("./admin-session.html", import.meta.url)), "utf8");
+const documentCooldowns = new Map();
 async function handle(request) {
   let url = new URL(request.url);
   if(!(url.pathname===BASE||url.pathname.startsWith(BASE+"/"))){url.pathname=BASE+url.pathname;request=new Request(url,request);}
@@ -172,8 +174,13 @@ async function handle(request) {
   }
   if (path === "/__trst/enter") {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405, headers: quillBotResponseHeaders() });
-    const exchanged = await launch.exchange(request, url.searchParams.get("ticket") || "");
-    const headers = quillBotResponseHeaders(); headers.set("location", "/paraphrasing-tool");
+    let exchanged;
+    try {
+      exchanged = await withinWorkspaceDeadline(launch.exchange(request, url.searchParams.get("ticket") || ""));
+    } catch (error) {
+      return workspaceError(error instanceof QuillBotAccessError ? error.status : 503);
+    }
+    const headers = quillBotResponseHeaders(); headers.set("location", "/");
     for(const pair of ["authenticated=true","premium=true","useridtoken=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0b3ByYXRlZC13cml0ZXIiLCJ1c2VyX2lkIjoidG9wcmF0ZWQtd3JpdGVyIiwiZW1haWwiOiJ3cml0ZXJAdG9wcmF0ZWRzZW90b29scy5jb20iLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZSwiaWF0IjoxNzAwMDAwMDAwLCJleHAiOjQxMDI0NDQ4MDB9.dHJzdC1kaXNwbGF5LW9ubHktbm90LXByb3ZpZGVyLWF1dGg"])headers.append("set-cookie",pair+"; Path=/; Secure; SameSite=Lax");
     for (const cookie of quillBotSessionCookies(exchanged.token, exchanged.fingerprint, exchanged.expiresAt,"/")) headers.append("set-cookie", cookie);
     return new Response(null, { status: 302, headers });
@@ -186,8 +193,26 @@ async function handle(request) {
    if(asset[1]==='libs.quillbot.com'&&asset[2]===CLIENT_AUTH_PATH&&request.method==='GET'&&res.ok)return new Response(await currentClient(),{status:200,headers});
    return new Response(request.method==='HEAD'||[204,304].includes(res.status)?null:await res.arrayBuffer(),{status:res.status,headers});
   }
-  const session = await launch.require(request);
+  const nativeRoot = path === "" || path === "/";
+  if (nativeRoot && !["GET", "HEAD"].includes(request.method)) {
+    return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+  }
+  let session;
+  try {
+    session = nativeRoot ? await withinWorkspaceDeadline(launch.require(request)) : await launch.require(request);
+  } catch (error) {
+    if (nativeRoot) return workspaceError(503, true);
+    throw error;
+  }
+  if (nativeRoot && !session) return workspaceError(401);
   if (!session) return new Response("QuillBot test requires an authorised launch.", { status: 401, headers: quillBotResponseHeaders() });
+  const toolDocument = ["GET", "HEAD"].includes(request.method)
+    && (nativeRoot || ["/paraphrasing-tool", "/ai-content-detector", "/summarize"].includes(path));
+  const documentPath = nativeRoot ? "/" : path;
+  if (toolDocument) {
+    const wait = Math.ceil(((documentCooldowns.get(documentPath) ?? 0) - Date.now()) / 1000);
+    if (wait > 0) return workspaceChallenge(wait);
+  }
 
 
   if(path==='/__trst/history'){
@@ -245,7 +270,7 @@ async function handle(request) {
   }
   const toolBody=request.method==='POST'&&toolForPath(safePath)?await request.clone().json().catch(()=>null):null;
   let response;
-  try{response=await proxyQuillBotRequest(request,{cookie:'authenticated=true; premium=true',useridtoken:'trst-server-auth'},browserFetch);}catch(e){if(operation)writerStore.refund(session.user_id,operation);else if(/^\/api\/paraphraser\/single-paraphrase\/[0-9]+$/.test(safePath))writerStore.fail(session.user_id,request.headers.get('x-trst-operation'));throw e;}
+  try{response=await proxyQuillBotRequest(request,{cookie:'authenticated=true; premium=true',useridtoken:'trst-server-auth'},browserFetch,undefined,{rootPath:'/'});}catch(e){if(operation)writerStore.refund(session.user_id,operation);else if(/^\/api\/paraphraser\/single-paraphrase\/[0-9]+$/.test(safePath))writerStore.fail(session.user_id,request.headers.get('x-trst-operation'));throw e;}
   if(!response.ok&&/^\/api\/paraphraser\/single-paraphrase\/[0-9]+$/.test(safePath))writerStore.fail(session.user_id,request.headers.get('x-trst-operation'));
   if(response.ok&&safePath.startsWith('/api/paraphraser/')){try{writerStore.recordOutput(session.user_id,request.headers.get('x-trst-operation'),await response.clone().json())}catch{}}
   if(operation){if(!response.ok)writerStore.refund(session.user_id,operation);else response.headers.set('x-trst-operation',operation);}
@@ -257,6 +282,11 @@ async function handle(request) {
   response.headers.set('content-security-policy',"default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://libs.quillbot.com https://assets.quillbot.com; connect-src 'self' https://libs.quillbot.com https://assets.quillbot.com; style-src 'self' 'unsafe-inline' https://libs.quillbot.com https://assets.quillbot.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com https://assets.quillbot.com https://libs.quillbot.com; img-src 'self' data: blob: https://assets.quillbot.com https://libs.quillbot.com; worker-src 'self' blob: https://assets.quillbot.com https://libs.quillbot.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'");
   // Diagnostics contain paths and status only, never tokens, cookies, query or text.
   console.log(JSON.stringify({ layer: "quillbot_upstream", path, status: response.status, rejected: response.headers.get("x-trst-upstream-status") || undefined, verification_challenge: response.headers.get("cf-mitigated") === "challenge", upstream_ray_present: response.headers.has("cf-ray") }));
+  if (toolDocument && response.status === 429 && response.headers.get("cf-mitigated") === "challenge") {
+    const seconds = retryAfterSeconds(response.headers.get("retry-after"));
+    documentCooldowns.set(documentPath, Date.now() + seconds * 1000);
+    return workspaceChallenge(seconds);
+  }
   return response;
 }
 const server = http.createServer(async (req, res) => {

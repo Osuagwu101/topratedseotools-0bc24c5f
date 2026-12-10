@@ -26,7 +26,7 @@ const store=new WriterStore(new URL('../.secrets/quillbot-writers.sqlite',import
 const sessions=[],limits=new Map();
 async function request(path,init={}){const r=await fetch(path.startsWith('https:')?path:base+path,{...init,redirect:'manual',signal:AbortSignal.timeout(90000)});const text=await r.text();for(const secret of secrets){assert.ok(!text.includes(secret),'Provider secret leaked in response');assert.ok(!JSON.stringify([...r.headers]).includes(secret),'Provider secret leaked in headers');}return {r,text,json:()=>JSON.parse(text)};}
 const pass=s=>console.log('PASS '+s);
-async function fresh(i){const s=sessions[i];const t=await request('/__trst/launch',{method:'POST',headers:s.launchHeaders});assert.equal(t.r.status,200);const result=await request(t.json().launch_url,{headers:s.launchHeaders});assert.equal(result.r.status,302);s.cookie=result.r.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');return s;}
+async function fresh(i){const s=sessions[i];const t=await request('/__trst/launch',{method:'POST',headers:s.launchHeaders});assert.equal(t.r.status,200);const result=await request(t.json().launch_url,{headers:s.launchHeaders});assert.equal(result.r.status,302);assert.equal(result.r.headers.get('location'),'/');s.cookie=result.r.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');return s;}
 function headers(s){return {cookie:s.cookie,origin,'content-type':'application/json','platform-type':'webapp','qb-product':'paraphraser'};}
 try{
  for(const [i,id] of identities.entries()){
@@ -38,6 +38,10 @@ try{
   const devices=checked(await db.from('quillbot_devices').select('device_fingerprint').eq('user_id',id.userId).limit(1));
   const launchHeaders={origin:'https://topratedseotools.com',authorization:'Bearer '+auth.json().access_token,...(devices[0]?{cookie:'trst_qb_device='+devices[0].device_fingerprint}:{})};
   sessions.push({userId:id.userId,launchHeaders});await fresh(i);
+  const workspace=await request('/',{headers:{cookie:sessions[i].cookie}});
+  assert.equal(workspace.r.status,200);
+  assert.match(workspace.text,/__trst\/bootstrap\.js/);
+  assert.doesNotMatch(workspace.text,/__trst\/workspace-editor\.js/);
   const state=await request('/__trst/auth-state',{headers:headers(sessions[i])});assert.equal(state.r.status,200);assert.equal(state.json().uid,id.userId);assert.equal(state.json().premium,true);
  }
  pass('two independent writers have Premium access');
@@ -47,7 +51,7 @@ try{
   'Community gardens help families grow fresh vegetables close to home. Volunteers share seeds, tools and advice so that beginners can start without large costs. Neighbours who work together on shared plots often build lasting friendships. Health workers note that access to fresh produce supports better eating habits across the whole neighbourhood.'
  ];
  const detect=async(s,text)=>request('/api/ai-detector/score?version=2',{method:'POST',headers:headers(s),body:JSON.stringify({language:'en',text,explain:true,origin:'text-editor-aidr',checkType:'foreground'})});
- const summarize=async(s,text)=>request('/api/summarizer/summarize-para/abs',{method:'POST',headers:headers(s),body:JSON.stringify({para:text,lang:'en',modeId:'abs'})});
+ const summarize=async(s,text)=>request('/api/summarizer/summarize-para/abs',{method:'POST',headers:headers(s),body:JSON.stringify({para:text,lang:'en',modeId:'abs',ratio:0.5})});
  const results=[];
  for(const [i,s] of sessions.entries()){
   const d=await detect(s,TEXTS[i]);assert.equal(d.r.status,200,'AI Detector call failed: '+d.r.status+' '+d.text.slice(0,200));

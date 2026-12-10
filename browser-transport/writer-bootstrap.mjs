@@ -1,3 +1,11 @@
+export function isQuillBotEditorReady(authReady, editor) {
+  return authReady === true && Boolean(
+    editor?.isConnected &&
+    editor.getClientRects().length &&
+    !editor.matches('[aria-disabled="true"], [disabled], [readonly], [aria-hidden="true"]'),
+  );
+}
+
 export function bootstrapPrelude(user){
  return `(() => {
  window.__trstQbProxy=true;
@@ -39,7 +47,47 @@ export function bootstrapPrelude(user){
  XMLHttpRequest.prototype.send=function(body){if(this.trstPath?.startsWith('/api/paraphraser/'))this.setRequestHeader('x-trst-operation',operation);this.addEventListener('readystatechange',()=>{if(this.readyState===4){const id=this.getResponseHeader('x-trst-operation');if(id){operation=id;window.__trstQbHistorySaved=false;window.dispatchEvent(new Event('trst-qb-usage'));}if(this.status===429)alert('Daily limit reached');}});return send.call(this,body)};
  const style=document.createElement('style');style.textContent='[title="Log in"],[data-testid*="profile"],[data-testid*="account"]{display:none!important}';document.head.append(style);
  document.addEventListener('click',e=>{const target=e.target.closest('button,a,[role="button"]');if(target&&/^(Citation Generator|Plagiarism Checker)$/.test(target.innerText.trim())){e.preventDefault();e.stopImmediatePropagation();alert('This tool is temporarily unavailable. Please contact Admin and mention reference QB-03.');return;}if(target&&target.innerText.trim()==='History'){e.preventDefault();e.stopImmediatePropagation();window.__trstOpenHistory?.();return;}if(target&&/^(Projects|Settings|Apps and Extensions)$/.test(target.innerText.trim())){e.preventDefault();e.stopImmediatePropagation();}},true);
- const ready=()=>{const loader=document.createElement('div');loader.id='trst-qb-loader';loader.style.cssText='position:fixed;inset:0;background:#f6fbf7;z-index:2147483646;display:grid;place-items:center;font:17px Arial;color:#185629';loader.textContent='Opening your QuillBot workspace...';document.body.append(loader);const started=Date.now();let stable=0,previous=null;const watch=setInterval(()=>{const editor=document.querySelector('#paraphraser-input-box,#aidr-input-editor,[contenteditable="true"],textarea');const mounted=editor&&Object.keys(editor).some(k=>k.startsWith('__reactFiber')||k.startsWith('__reactProps'));if(window.__trstQbAuthReady&&!mounted&&Date.now()-started>15000&&document.querySelector('main,#root,[class*="page"]')){loader.remove();window.__trstQbUiReady=true;clearInterval(watch);return;}if(mounted&&window.__trstQbAuthReady){if(previous===editor)stable++;else stable=0;if(stable>=15){loader.remove();window.__trstQbUiReady=true;clearInterval(watch);}}else stable=0;previous=editor;},100);setTimeout(()=>{if(loader.isConnected)loader.textContent='QuillBot is taking longer to open. Please reload this page.';},90000);const badge=document.createElement('div');badge.style.cssText='position:fixed;bottom:12px;right:12px;background:#fff;border:1px solid #1b5e20;border-radius:10px;padding:12px;z-index:2147483647;font:13px Arial;color:#123';document.body.append(badge);const history=document.createElement('button');history.textContent='My history';history.style.cssText='position:fixed;bottom:66px;right:12px;z-index:2147483645;padding:8px 14px;background:#175f34;color:white;border:0;border-radius:8px;cursor:pointer';history.onclick=openHistory;document.body.append(history);const update=()=>fetch0('/__qbtest/__trst/usage').then(r=>r.ok?r.json():Promise.reject()).then(s=>badge.textContent='TopRated SEO Tools ? '+(window.__trstQbWriter?.name||'Writer')+' ? '+(s.daily_limit==null?s.used+' paraphrases today':s.used+'/'+s.daily_limit+' daily paraphrases')+'').catch(()=>badge.textContent='TopRated SEO Tools ? Access unavailable');update();setInterval(update,15000);};
+ const editorReady=${isQuillBotEditorReady.toString()};
+ const ready=()=>{
+  if (logical(location.href) !== '/') {
+   const loader=document.createElement('div');
+   loader.id='trst-qb-loader';
+   loader.style.cssText='position:fixed;inset:0;background:#f6fbf7;z-index:2147483646;display:grid;place-items:center;font:17px Arial;color:#185629';
+   loader.textContent='Opening your QuillBot workspace...';
+   loader.setAttribute('role','status');
+   document.body.append(loader);
+   let previous=null,stable=0;
+   const watch=setInterval(()=>{
+    const editors=document.querySelectorAll('#paraphraser-input-box,#aidr-input-editor,main [contenteditable="true"],main textarea,[role="main"] [contenteditable="true"],[role="main"] textarea,textarea[placeholder],[contenteditable="true"][role="textbox"]');
+    const editor=Array.from(editors).find(node=>editorReady(window.__trstQbAuthReady,node));
+    stable=editor&&editor===previous?stable+1:0;
+    previous=editor;
+    if(stable<3)return;
+    clearInterval(watch);
+    clearTimeout(deadline);
+    loader.remove();
+    window.__trstQbUiReady=true;
+   },100);
+   const deadline=setTimeout(()=>{
+    if(!loader.isConnected)return;
+    clearInterval(watch);
+    const message=document.createElement('div');
+    message.style.cssText='max-width:32rem;padding:1.5rem;text-align:center';
+    const heading=document.createElement('p');
+    heading.textContent='QuillBot could not open this tool. Try again or choose another tool.';
+    const retry=document.createElement('button');
+    retry.type='button';retry.textContent='Retry';retry.onclick=()=>location.reload();
+    const back=document.createElement('a');
+    back.href='/';back.textContent='Back to workspace';back.style.marginLeft='1rem';
+    message.append(heading,retry,back);loader.replaceChildren(message);
+   },20000);
+  }
+  const badge=document.createElement('div');badge.style.cssText='position:fixed;bottom:12px;right:12px;background:#fff;border:1px solid #1b5e20;border-radius:10px;padding:12px;z-index:2147483647;font:13px Arial;color:#123';document.body.append(badge);const history=document.createElement('button');history.textContent='My history';history.style.cssText='position:fixed;bottom:66px;right:12px;z-index:2147483645;padding:8px 14px;background:#175f34;color:white;border:0;border-radius:8px;cursor:pointer';history.onclick=openHistory;document.body.append(history);
+  const workspace=document.createElement('a');
+  workspace.href='/';workspace.textContent='Workspace';
+  workspace.style.cssText='position:fixed;bottom:106px;right:12px;z-index:2147483645;padding:8px 14px;background:#fff;color:#175f34;border:1px solid #175f34;border-radius:8px';
+  document.body.append(workspace);
+  const update=()=>fetch0('/__qbtest/__trst/usage').then(r=>r.ok?r.json():Promise.reject()).then(s=>badge.textContent='TopRated SEO Tools ? '+(window.__trstQbWriter?.name||'Writer')+' ? '+(s.daily_limit==null?s.used+' paraphrases today':s.used+'/'+s.daily_limit+' daily paraphrases')+'').catch(()=>badge.textContent='TopRated SEO Tools ? Access unavailable');update();setInterval(update,15000);};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ready,{once:true});else ready();
 })();\n`;
 }

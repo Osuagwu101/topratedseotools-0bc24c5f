@@ -190,7 +190,7 @@ export class BrowserConnection {
       if(event.kind==='meta') {
         if(!Number.isInteger(event.status)||event.status<200||event.status>599)return fail();
         const headers={'Cache-Control':'no-store','X-TRST-Browser-Path':event.path};
-        for(const [name,value] of Object.entries(event.headers??{})) if(['content-type','etag','last-modified','cf-mitigated','content-range','accept-ranges','connect-content-encoding','connect-accept-encoding','connect-protocol-version','grpc-status','grpc-message'].includes(name.toLowerCase())) headers[name]=value;
+        for(const [name,value] of Object.entries(event.headers??{})) if(['content-type','etag','last-modified','cf-mitigated','retry-after','content-range','accept-ranges','connect-content-encoding','connect-accept-encoding','connect-protocol-version','grpc-status','grpc-message'].includes(name.toLowerCase())) headers[name]=value;
         res.writeHead(event.status,headers);
       } else if(event.kind==='chunk') {
         const data=Buffer.from(event.data,'base64');bytes+=data.length;
