@@ -777,20 +777,24 @@ function TurnsDetectSessionCard() {
       {permissions.can_manage && (
         <div className="space-y-2">
           <label htmlFor="turnsdetect-token" className="block text-sm font-medium">TurnsDetect Session ID</label>
-          <input
+          <textarea
             id="turnsdetect-token"
-            type="password"
             value={token}
             onChange={(event) => setToken(event.target.value)}
+            rows={4}
             autoComplete="off"
             spellCheck={false}
-            maxLength={4100}
-            placeholder="Paste the vt_token value"
-            className="w-full rounded-lg border border-border bg-background p-3 font-mono text-sm"
+            data-1p-ignore="true"
+            data-lpignore="true"
+            maxLength={4200}
+            disabled={busy}
+            placeholder="Paste the TurnsDetect session value here"
+            className="w-full resize-y rounded-md border bg-background px-3 py-2 font-mono text-xs leading-relaxed"
           />
           <p className="text-sm text-muted-foreground">
-            While signed in to TurnsDetect, open DevTools → Application → Local Storage →
-            https://turnsdetect.com and copy the value of <code>vt_token</code>. Save and Test are read-only upstream checks.
+            While signed in to TurnsDetect, press F12 → Network, refresh the page and click a request (for example <code>me</code>).
+            Under Request Headers, copy the code after <code>Bearer</code> in <code>Authorization</code> and paste it above.
+            TurnsDetect no longer keeps a working login in Local Storage. Save and Test are read-only upstream checks.
           </p>
         </div>
       )}

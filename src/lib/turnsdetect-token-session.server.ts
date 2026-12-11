@@ -4,7 +4,7 @@ import { decryptOriginalitySession, encryptOriginalitySession } from "@/lib/turn
 const accountUrl = "https://turnsdetect.com/auth/me";
 
 export function normalizeTurnsDetectSession(raw: string) {
-  const token = raw.trim();
+  const token = raw.trim().replace(/^authorization:\s*/i, "").replace(/^bearer\s+/i, "").replace(/^["']|["']$/g, "").trim();
   if (!/^[A-Za-z0-9._~+/-]{16,4096}={0,2}$/.test(token)) {
     throw new Error("Paste the TurnsDetect vt_token value from Local Storage.");
   }
