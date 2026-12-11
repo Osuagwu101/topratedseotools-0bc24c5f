@@ -117,3 +117,60 @@ export async function resendListDomains(): Promise<{ data: ResendDomain[] }> {
 export async function resendDeleteDomain(id: string): Promise<{ id: string; deleted: boolean }> {
   return rq(`/domains/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
+
+// -------- Opt-in offers --------
+
+export async function resendOfferEmailPreference(
+  email: string,
+  segmentId: string,
+  action?: "subscribe" | "unsubscribe",
+): Promise<"subscribed" | "unsubscribed" | "opted-out-globally"> {
+  try {
+    const address = encodeURIComponent(email.trim().toLowerCase());
+    if (action === "unsubscribe") {
+      await rq(`/contacts/${address}/segments/${segmentId}`, { method: "DELETE" })
+        .catch(ignoreMissingContact);
+      return "unsubscribed";
+    }
+
+    let contact = await rq<{ id: string; unsubscribed: boolean }>(`/contacts/${address}`)
+      .catch(ignoreMissingContact);
+    if (!contact && action === "subscribe") {
+      // Create without modifying an existing contact's global opt-out setting.
+      await rq("/contacts", {
+        method: "POST",
+        body: JSON.stringify({ email: email.trim().toLowerCase() }),
+      }).catch((error: unknown) => {
+        if (!(error instanceof ResendError) || error.status !== 409) throw error;
+      });
+      contact = await rq<{ id: string; unsubscribed: boolean }>(`/contacts/${address}`);
+    }
+    if (!contact) return "unsubscribed";
+    if (contact.unsubscribed) return "opted-out-globally";
+
+    const path = `/contacts/${contact.id}/segments`;
+    if (action === "subscribe") {
+      await rq(`${path}/${segmentId}`, { method: "POST" }).catch((error: unknown) => {
+        if (!(error instanceof ResendError) || error.status !== 409) throw error;
+      });
+      return "subscribed";
+    }
+
+    let after: string | undefined;
+    do {
+      const query = new URLSearchParams({ limit: "100" });
+      if (after) query.set("after", after);
+      const page = await rq<{ data: { id: string }[]; has_more?: boolean }>(`${path}?${query}`);
+      if (page.data.some((segment) => segment.id === segmentId)) return "subscribed";
+      after = page.has_more ? page.data.at(-1)?.id : undefined;
+    } while (after);
+    return "unsubscribed";
+  } catch (error) {
+    console.error("Offer email preference failed", error instanceof ResendError ? error.status : "request");
+    throw new Error("Email preferences are temporarily unavailable. Please try again.");
+  }
+}
+
+function ignoreMissingContact(error: unknown): undefined {
+  if (!(error instanceof ResendError) || error.status !== 404) throw error;
+}
