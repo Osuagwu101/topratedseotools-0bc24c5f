@@ -1,14 +1,17 @@
 import type { OriginalitySubmission, OriginalityUploadOptions } from "@/lib/turnitin-originality.server";
 import { decryptTurnsDetectSession, turnsDetectAuthHeaders, verifyTurnsDetectSession } from "@/lib/turnsdetect-token-session.server";
 
-const origin = "https://turnsdetect.com";
-export const turnsDetectReadyForCustomerChecks = () => process.env.TURNSDETECT_CUSTOMER_ROUTING_READY === "true";
+import {
+  assertTurnsDetectUploadBrowser,
+  TurnsDetectAcceptanceUnknown,
+  turnsDetectUploadBrowserConfigured,
+  uploadInTurnsDetectBrowser,
+} from "@/lib/turnsdetect-browser-upload.server";
 
-export class TurnsDetectAcceptanceUnknown extends Error {
-  constructor() {
-    super("TurnsDetect acceptance is unconfirmed. Contact Admin before resubmitting.");
-  }
-}
+export { TurnsDetectAcceptanceUnknown };
+const origin = "https://turnsdetect.com";
+export const turnsDetectReadyForCustomerChecks = () =>
+  process.env.TURNSDETECT_CUSTOMER_ROUTING_READY === "true" && turnsDetectUploadBrowserConfigured();
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function loadToken(admin: any): Promise<string> {
@@ -20,6 +23,7 @@ async function loadToken(admin: any): Promise<string> {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function checkTurnsDetectBalance(admin: any) {
+  await assertTurnsDetectUploadBrowser();
   return verifyTurnsDetectSession(await loadToken(admin));
 }
 
@@ -41,36 +45,28 @@ function jobPath(id: string) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function submitTurnsDetectDocument(admin: any, options: OriginalityUploadOptions) {
   const token = await loadToken(admin);
-  const form = new FormData();
-  form.append("file", new Blob([Uint8Array.from(options.bytes)], { type: options.mimeType }), options.filename);
-  form.set("report_type", "turnitin_ai_plag");
-  // Turnitin job rows store the two layout choices in the shared report_view column.
   const reportView = options.reportView === "match_groups" ? "class_view" : "originality";
-  form.set("report_view", reportView);
-  if (reportView === "class_view") form.set("similarity_version", "new");
-  form.set("title", options.reportTitle);
-  form.set("author", [options.authorFirstName, options.authorLastName].filter(Boolean).join(" "));
-  form.set("exclude_bibliography", String(options.excludeBibliography));
-  form.set("exclude_quotes", String(options.excludeQuotes));
-  form.set("exclude_cited", String(options.excludeCitations));
-  form.set("exclude_small_matches", String(options.excludeSmallMatches));
-  form.set("small_match_words", String(options.smallMatchThreshold ?? 8));
-
-  // TurnsDetect does not expose an upstream idempotency key. A network
-  // failure must leave the local claim in place for administrator review.
-  const response = await request(token, "/jobs", { method: "POST", body: form })
-    .catch(() => { throw new TurnsDetectAcceptanceUnknown(); });
-  if ([400, 401, 402, 403, 413, 415, 422].includes(response.status)) {
-    await response.body?.cancel().catch(() => {});
-    throw new Error("TurnsDetect rejected the upload. The check was not accepted.");
+  const { status, id: submissionId } = await uploadInTurnsDetectBrowser(token, {
+    filename: options.filename,
+    mimeType: options.mimeType,
+    bytes: options.bytes,
+    fields: {
+      report_type: "turnitin_ai_plag",
+      report_view: reportView,
+      ...(reportView === "class_view" ? { similarity_version: "new" } : {}),
+      title: options.reportTitle,
+      author: [options.authorFirstName, options.authorLastName].filter(Boolean).join(" "),
+      exclude_bibliography: String(options.excludeBibliography),
+      exclude_quotes: String(options.excludeQuotes),
+      exclude_cited: String(options.excludeCitations),
+      exclude_small_matches: String(options.excludeSmallMatches),
+      small_match_words: String(options.smallMatchThreshold ?? 8),
+    },
+  });
+  if ([400, 401, 402, 403, 413, 415, 422, 429].includes(status)) {
+    throw new Error(`TurnsDetect rejected the upload (HTTP ${status}). The check was not accepted.`);
   }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    throw new TurnsDetectAcceptanceUnknown();
-  }
-  const body = await response.json().catch(() => null);
-  const submissionId: unknown = body?.id ?? body?.summary?.id;
-  if (typeof submissionId !== "string" || !/^VT-[A-F0-9]{16}$/i.test(submissionId)) {
+  if (status < 200 || status >= 300 || typeof submissionId !== "string" || !/^VT-[A-F0-9]{16}$/i.test(submissionId)) {
     throw new TurnsDetectAcceptanceUnknown();
   }
   return { submissionId, message: null };

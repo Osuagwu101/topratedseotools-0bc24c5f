@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { deepStrictEqual } from "node:assert";
+import { createContext, runInContext } from "node:vm";
 import { submitTurnsDetectDocument } from "../src/lib/turnsdetect-jobs.server";
 import { encryptTurnsDetectSession } from "../src/lib/turnsdetect-token-session.server";
 import {
@@ -76,9 +77,12 @@ check(turnsDetectDefaults.reportView === "sources" &&
   "TurnsDetect starts in Turnitin Originality view with bibliography and quotes excluded");
 
 const originalFetch = globalThis.fetch;
+const originalWebSocket = globalThis.WebSocket;
 const originalKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const originalPort = process.env.TURNSDETECT_BROWSER_CDP_PORT;
 try {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "local-test-key";
+  process.env.TURNSDETECT_BROWSER_CDP_PORT = "9238";
   const encryptedPayload = encryptTurnsDetectSession("test-session-value");
   const admin = {
     from: () => ({
@@ -89,30 +93,80 @@ try {
       }),
     }),
   };
+  globalThis.fetch = Object.assign(async (url: Parameters<typeof fetch>[0]) => {
+    deepStrictEqual(String(url), "http://127.0.0.1:9238/json/version");
+    return Response.json({ webSocketDebuggerUrl: "ws://127.0.0.1:9238/devtools/browser/01234567-89ab" });
+  }, { preconnect: originalFetch.preconnect });
+
   for (const [reportView, exclude] of [["sources", true], ["match_groups", false]] as const) {
-    globalThis.fetch = Object.assign(async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      const body = init?.body as FormData;
-      deepStrictEqual(String(url), "https://turnsdetect.com/jobs");
-      deepStrictEqual(init?.method, "POST");
-      deepStrictEqual(body.get("report_type"), "turnitin_ai_plag");
-      deepStrictEqual(body.get("report_view"), reportView === "sources" ? "originality" : "class_view");
-      deepStrictEqual(body.get("similarity_version"), reportView === "sources" ? null : "new");
-      deepStrictEqual(body.get("exclude_bibliography"), String(exclude));
-      deepStrictEqual(body.get("exclude_quotes"), String(exclude));
-      return Response.json({ id: "VT-0123456789ABCDEF" });
-    }, { preconnect: originalFetch.preconnect });
+    let posted = false;
+    let disposed = false;
+    const page = createContext({
+      location: { origin: "https://turnsdetect.com" },
+      document: { readyState: "complete" },
+      FormData, Blob, AbortSignal, atob,
+      fetch: async (url: string, init: RequestInit) => {
+        deepStrictEqual(url, "/jobs");
+        deepStrictEqual(init.method, "POST");
+        deepStrictEqual(init.credentials, "same-origin");
+        const body = init.body as FormData;
+        deepStrictEqual(body.get("report_type"), "turnitin_ai_plag");
+        deepStrictEqual(body.get("report_view"), reportView === "sources" ? "originality" : "class_view");
+        deepStrictEqual(body.get("similarity_version"), reportView === "sources" ? null : "new");
+        deepStrictEqual(body.get("exclude_bibliography"), String(exclude));
+        deepStrictEqual(body.get("exclude_quotes"), String(exclude));
+        deepStrictEqual([...new Uint8Array(await (body.get("file") as File).arrayBuffer())], [1]);
+        posted = true;
+        return Response.json({ id: "VT-0123456789ABCDEF" });
+      },
+    });
+    class MockSocket extends EventTarget {
+      static OPEN = 1;
+      readyState = 1;
+      constructor(url: string) {
+        super();
+        deepStrictEqual(url, "ws://127.0.0.1:9238/devtools/browser/01234567-89ab");
+        queueMicrotask(() => this.dispatchEvent(new Event("open")));
+      }
+      async send(message: string) {
+        const { id, method, params } = JSON.parse(message);
+        let result: object = {};
+        if (method === "Target.createBrowserContext") result = { browserContextId: "isolated" };
+        if (method === "Target.createTarget") {
+          deepStrictEqual(params.browserContextId, "isolated");
+          result = { targetId: "target" };
+        }
+        if (method === "Target.attachToTarget") result = { sessionId: "session" };
+        if (method === "Network.setCookie") {
+          deepStrictEqual(params.url, "https://turnsdetect.com/");
+          deepStrictEqual(params.value, "test-session-value");
+          result = { success: true };
+        }
+        if (method === "Page.navigate") result = { frameId: "frame" };
+        if (method === "Page.createIsolatedWorld") result = { executionContextId: 1 };
+        if (method === "Runtime.evaluate") result = { result: { value: await runInContext(params.expression, page) } };
+        if (method === "Target.disposeBrowserContext") disposed = true;
+        this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, result }) }));
+      }
+      close() { this.readyState = 3; }
+    }
+    globalThis.WebSocket = MockSocket as unknown as typeof WebSocket;
     const result = await submitTurnsDetectDocument(admin, {
       ...turnsDetectDefaults, reportView, excludeBibliography: exclude, excludeQuotes: exclude,
       filename: "test.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       bytes: new Uint8Array([1]), uploadToken: "test", reportFormat: null, reportTitle: "Test",
       authorFirstName: null, authorLastName: null, folderId: null,
     });
-    check(result.submissionId === "VT-0123456789ABCDEF", `TurnsDetect sends ${reportView} settings with Turnitin AI + Similarity`);
+    check(result.submissionId === "VT-0123456789ABCDEF" && posted && disposed,
+      `TurnsDetect submits the ${reportView} settings from its own origin and closes the private browser context`);
   }
 } finally {
   globalThis.fetch = originalFetch;
+  globalThis.WebSocket = originalWebSocket;
   if (originalKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   else process.env.SUPABASE_SERVICE_ROLE_KEY = originalKey;
+  if (originalPort === undefined) delete process.env.TURNSDETECT_BROWSER_CDP_PORT;
+  else process.env.TURNSDETECT_BROWSER_CDP_PORT = originalPort;
 }
 
 console.log(`turnitin-report-preferences: ${passed} passed, ${failed} failed`);
