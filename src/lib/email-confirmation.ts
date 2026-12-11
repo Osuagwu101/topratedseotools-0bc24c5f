@@ -1,7 +1,7 @@
 export type EmailLinkError = "expired" | "error";
 
 export function turnitinAuthDestination(redirect: unknown) {
-  if (redirect === "/turnitin" || redirect === "/turnitin/buy") return redirect;
+  if (redirect === "/turnitin" || redirect === "/turnitin/buy" || redirect === "/quillbot-giveaway") return redirect;
   return undefined;
 }
 
