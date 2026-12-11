@@ -1650,7 +1650,9 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
                   : `This check will add ${formatNaira(account.postpaid_rate_ngn ?? 0)} to your Postpaid balance after the provider accepts the document.`
                 : selectedFiles.length > 1
                   ? `These checks will use ${selectedFiles.length} credits, one per accepted document.`
-                  : "This check will use 1 credit after the provider accepts the document."}
+                  : usesTurnsDetect
+                    ? "This check will use 1 credit after TurnsDetect accepts the document."
+                    : "This check will use 1 credit after Originality Reports accepts the document."}
             </strong>
             <div className="mt-1 text-xs text-muted-foreground">
               {isPostpaid ? (
