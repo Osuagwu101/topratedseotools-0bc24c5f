@@ -3,10 +3,14 @@ import { decryptOriginalitySession, encryptOriginalitySession } from "@/lib/turn
 
 const accountUrl = "https://turnsdetect.com/auth/me";
 
+export function turnsDetectAuthHeaders(token: string) {
+  return { Cookie: `vt_session=${token}` };
+}
+
 export function normalizeTurnsDetectSession(raw: string) {
-  const token = raw.trim().replace(/^authorization:\s*/i, "").replace(/^bearer\s+/i, "").replace(/^["']|["']$/g, "").trim();
+  const token = raw.trim().replace(/^cookie:\s*/i, "").replace(/^authorization:\s*/i, "").replace(/^bearer\s+/i, "").replace(/^vt_session=/i, "").replace(/;.*$/s, "").replace(/^["']|["']$/g, "").trim();
   if (!/^[A-Za-z0-9._~+/-]{16,4096}={0,2}$/.test(token)) {
-    throw new Error("Paste the TurnsDetect vt_token value from Local Storage.");
+    throw new Error("Paste the TurnsDetect vt_session cookie value.");
   }
   return token;
 }
@@ -27,7 +31,7 @@ export function decryptTurnsDetectSession(payload: string) {
 
 export async function verifyTurnsDetectSession(token: string) {
   const response = await fetch(accountUrl, {
-    headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+    headers: { Accept: "application/json", ...turnsDetectAuthHeaders(token) },
     redirect: "error",
     cache: "no-store",
     signal: AbortSignal.timeout(8000),
@@ -35,7 +39,7 @@ export async function verifyTurnsDetectSession(token: string) {
   if (!response) throw new Error("Could not reach TurnsDetect to verify the session.");
   if (response.status === 401 || response.status === 403) {
     await response.body?.cancel();
-    throw new Error("TurnsDetect rejected the session. Sign in again and copy the current vt_token value.");
+    throw new Error("TurnsDetect rejected the session. Sign in again and copy the current vt_session cookie value.");
   }
   if (!response.ok) {
     await response.body?.cancel();

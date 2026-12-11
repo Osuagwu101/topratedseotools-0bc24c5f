@@ -792,9 +792,8 @@ function TurnsDetectSessionCard() {
             className="w-full resize-y rounded-md border bg-background px-3 py-2 font-mono text-xs leading-relaxed"
           />
           <p className="text-sm text-muted-foreground">
-            While signed in to TurnsDetect, press F12 → Network, refresh the page and click a request (for example <code>me</code>).
-            Under Request Headers, copy the code after <code>Bearer</code> in <code>Authorization</code> and paste it above.
-            TurnsDetect no longer keeps a working login in Local Storage. Save and Test are read-only upstream checks.
+            While signed in to TurnsDetect, press F12 → Application → Cookies → https://turnsdetect.com,
+            find <code>vt_session</code> and copy its Value only. Paste it above. Save and Test are read-only upstream checks.
           </p>
         </div>
       )}

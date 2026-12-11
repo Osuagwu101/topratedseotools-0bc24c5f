@@ -1,5 +1,5 @@
 import type { OriginalitySubmission, OriginalityUploadOptions } from "@/lib/turnitin-originality.server";
-import { decryptTurnsDetectSession, verifyTurnsDetectSession } from "@/lib/turnsdetect-token-session.server";
+import { decryptTurnsDetectSession, turnsDetectAuthHeaders, verifyTurnsDetectSession } from "@/lib/turnsdetect-token-session.server";
 
 const origin = "https://turnsdetect.com";
 export const turnsDetectReadyForCustomerChecks = () => process.env.TURNSDETECT_CUSTOMER_ROUTING_READY === "true";
@@ -26,7 +26,7 @@ export async function checkTurnsDetectBalance(admin: any) {
 function request(token: string, path: string, init?: RequestInit) {
   return fetch(origin + path, {
     ...init,
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { ...turnsDetectAuthHeaders(token) },
     redirect: "error",
     cache: "no-store",
     signal: AbortSignal.timeout(30_000),
