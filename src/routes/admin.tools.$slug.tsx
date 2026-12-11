@@ -88,6 +88,7 @@ import {
   adminGetTurnitinOriginalitySessionStatus,
   adminGetTurnsDetectTokenStatus,
   adminGetTurnitinRouting,
+  adminGetTurnitinUpstreamBalances,
   adminSetTurnitinRouting,
   adminSaveTurnsDetectToken,
   adminTestTurnsDetectToken,
@@ -686,6 +687,13 @@ function TurnitinRoutingCard() {
   const { data: permissions } = useSuspenseQuery(turnitinOriginalitySessionQuery);
   const queryClient = useQueryClient();
   const routing = useQuery({ queryKey: ["admin-turnitin-routing"], queryFn: () => adminGetTurnitinRouting() });
+  const balances = useQuery({
+    queryKey: ["admin-turnitin-upstream-balances"],
+    queryFn: () => adminGetTurnitinUpstreamBalances(),
+    refetchInterval: 30_000,
+  });
+  const formatBalance = (value: number | null | undefined) =>
+    value != null ? value.toLocaleString() : balances.isPending ? "Loading…" : "Unavailable";
   const setRouting = useServerFn(adminSetTurnitinRouting);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
@@ -725,6 +733,23 @@ function TurnitinRoutingCard() {
       {routing.data && !routing.data.turnsDetectReady && (
         <p className="text-sm text-muted-foreground">TurnsDetect is awaiting verification for customer submissions.</p>
       )}
+      <dl className="grid gap-2 rounded-lg border p-3 text-sm sm:grid-cols-3">
+        <div>
+          <dt className="text-muted-foreground">Originality.report checks</dt>
+          <dd className="font-semibold">{formatBalance(balances.data?.originalityChecks)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">TurnsDetect AI + Similarity</dt>
+          <dd className="font-semibold">{formatBalance(balances.data?.turnsDetectAiSimilarity)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">TurnsDetect Similarity Only</dt>
+          <dd className="font-semibold">{formatBalance(balances.data?.turnsDetectSimilarity)}</dd>
+        </div>
+      </dl>
+      <button type="button" className="text-sm text-primary hover:underline" disabled={balances.isFetching} onClick={() => void balances.refetch()}>
+        {balances.isFetching ? "Refreshing balances…" : "Refresh balances"}
+      </button>
       <p role="status" className="text-sm">{message}</p>
     </section>
   );
@@ -759,6 +784,7 @@ function TurnsDetectSessionCard() {
         setMessage(`Session verified. AI+PLAG credits available: ${result.aiPlagCredits}.`);
       }
       if (action !== "test") await queryClient.invalidateQueries({ queryKey: ["admin-turnsdetect-token"] });
+      await queryClient.invalidateQueries({ queryKey: ["admin-turnitin-upstream-balances"] });
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not complete the TurnsDetect session request.");
     } finally {
@@ -847,6 +873,7 @@ function TurnitinOriginalitySessionTab() {
       await qc.invalidateQueries({
         queryKey: ["admin-turnitin-originality-session"],
       });
+      await qc.invalidateQueries({ queryKey: ["admin-turnitin-upstream-balances"] });
       toast.success("Originality Reports session validated and saved securely.");
     } catch (err) {
       toast.error(
@@ -888,6 +915,7 @@ function TurnitinOriginalitySessionTab() {
       await qc.invalidateQueries({
         queryKey: ["admin-turnitin-originality-session"],
       });
+      await qc.invalidateQueries({ queryKey: ["admin-turnitin-upstream-balances"] });
       toast.success("Originality Reports session revoked.");
     } catch (err) {
       toast.error(

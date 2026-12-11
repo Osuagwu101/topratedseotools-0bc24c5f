@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { deepStrictEqual } from "node:assert";
 import { createContext, runInContext } from "node:vm";
-import { submitTurnsDetectDocument } from "../src/lib/turnsdetect-jobs.server";
+import { readTurnsDetectBalance, submitTurnsDetectDocument } from "../src/lib/turnsdetect-jobs.server";
 import { encryptTurnsDetectSession } from "../src/lib/turnsdetect-token-session.server";
 import {
   DEFAULT_TURNITIN_REPORT_PREFERENCES as defaults,
@@ -94,11 +94,17 @@ try {
     }),
   };
   globalThis.fetch = Object.assign(async (url: Parameters<typeof fetch>[0]) => {
+    if (String(url) === "https://turnsdetect.com/auth/me") {
+      return Response.json({ ai_plag_credits: 146, similarity_credits: 0 });
+    }
     deepStrictEqual(String(url), "http://127.0.0.1:9238/json/version");
     return Response.json({ webSocketDebuggerUrl: "ws://127.0.0.1:9238/devtools/browser/01234567-89ab" });
   }, { preconnect: originalFetch.preconnect });
 
-  for (const [reportView, exclude] of [["sources", true], ["match_groups", false]] as const) {
+  deepStrictEqual(await readTurnsDetectBalance(admin), { aiPlagCredits: 146, similarityCredits: 0 });
+  for (const [reportView, exclude, similarityOnly] of [
+    ["sources", true, false], ["match_groups", false, false], ["sources", true, true],
+  ] as const) {
     let posted = false;
     let disposed = false;
     const page = createContext({
@@ -110,9 +116,9 @@ try {
         deepStrictEqual(init.method, "POST");
         deepStrictEqual(init.credentials, "same-origin");
         const body = init.body as FormData;
-        deepStrictEqual(body.get("report_type"), "turnitin_ai_plag");
-        deepStrictEqual(body.get("report_view"), reportView === "sources" ? "originality" : "class_view");
-        deepStrictEqual(body.get("similarity_version"), reportView === "sources" ? null : "new");
+        deepStrictEqual(body.get("report_type"), similarityOnly ? "turnitin_similarity" : "turnitin_ai_plag");
+        deepStrictEqual(body.get("report_view"), similarityOnly ? null : reportView === "sources" ? "originality" : "class_view");
+        deepStrictEqual(body.get("similarity_version"), similarityOnly || reportView === "match_groups" ? "new" : null);
         deepStrictEqual(body.get("exclude_bibliography"), String(exclude));
         deepStrictEqual(body.get("exclude_quotes"), String(exclude));
         deepStrictEqual([...new Uint8Array(await (body.get("file") as File).arrayBuffer())], [1]);
@@ -154,11 +160,11 @@ try {
     const result = await submitTurnsDetectDocument(admin, {
       ...turnsDetectDefaults, reportView, excludeBibliography: exclude, excludeQuotes: exclude,
       filename: "test.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-      bytes: new Uint8Array([1]), uploadToken: "test", reportFormat: null, reportTitle: "Test",
+      bytes: new Uint8Array([1]), uploadToken: "test", reportFormat: similarityOnly ? "turnitin_similarity" : null, reportTitle: "Test",
       authorFirstName: null, authorLastName: null, folderId: null,
     });
     check(result.submissionId === "VT-0123456789ABCDEF" && posted && disposed,
-      `TurnsDetect submits the ${reportView} settings from its own origin and closes the private browser context`);
+      `TurnsDetect submits ${similarityOnly ? "Similarity Only" : reportView} from its own origin and closes the private browser context`);
   }
 } finally {
   globalThis.fetch = originalFetch;
