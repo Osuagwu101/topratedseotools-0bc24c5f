@@ -16,7 +16,7 @@ const syncMethod=`async trstSync(success){
   document.cookie='premium='+String(state.premium)+'; Path=/; Secure; SameSite=Lax';
   document.cookie='useridtoken='+state.client_token+'; Path=/; Secure; SameSite=Lax';
   document.cookie='acceptedPremiumModesTnc='+String(state.accepted_premium_modes_tnc)+'; Path=/; Secure; SameSite=Lax';
-  window.__trstQbAuthReady=true;window.__trstQbWriter={name:state.name,email:state.email};
+  window.__trstQbAuthReady=true;window.__trstQbWriter={name:state.name,email:state.email};window.dispatchEvent(new Event("trst-qb-writer-ready"));
   const payload={uid:user.uid,email:user.email,fullName:state.name,isAuthenticated:state.authenticated,premium:state.premium,syncedWithDb:true,userType:'account',emailVerified:true,sessionsExceeded:false,acceptedPremiumModesTnc:state.accepted_premium_modes_tnc};
   if(changed)F3(A8(payload));
   this.updateGlobalsCharLimit();if(changed)this.update();

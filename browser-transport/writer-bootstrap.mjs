@@ -1,3 +1,90 @@
+export function mountQuillBotAccountWidget(fetchUsage, openHistory) {
+  if (document.getElementById("trst-qb-controls")) return;
+
+  function element(tag, text, style) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    node.style.cssText = style;
+    return node;
+  }
+
+  const corner = "z-index:2147483645;background:#0f172a;color:#fff;border:1px solid #3f7fd1;box-shadow:0 8px 30px rgba(0,0,0,.3);";
+  const controls = element("div", "", "position:fixed;bottom:20px;right:20px;z-index:2147483645;display:grid;justify-items:end;gap:8px;max-width:calc(100vw - 40px);font:13px/1.4 system-ui,sans-serif");
+  controls.id = "trst-qb-controls";
+  const workspace = element("a", "Workspace", "padding:8px 14px;background:#fff;color:#175f34;border:1px solid #175f34;border-radius:8px");
+  workspace.href = "/";
+  const history = element("button", "My history", "padding:8px 14px;background:#175f34;color:white;border:0;border-radius:8px;cursor:pointer");
+  history.type = "button";
+  history.onclick = openHistory;
+
+  const panel = element("section", "", corner + "box-sizing:border-box;width:min(275px,calc(100vw - 40px));border-radius:12px;padding:12px 14px;font:12px/1.45 system-ui,-apple-system,sans-serif");
+  panel.id = "trst-qb-account-widget";
+  panel.setAttribute("aria-label", "Top Rated SEO Tools account");
+  const title = element("div", "", "display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:5px");
+  const close = element("button", "\u00d7", "width:24px;height:24px;border:0;border-radius:6px;background:rgba(255,255,255,.08);color:#e2e8f0;font:700 17px/24px system-ui;cursor:pointer;padding:0;flex:none");
+  close.type = "button";
+  close.setAttribute("aria-label", "Hide Top Rated SEO Tools widget");
+  title.append(element("strong", "Top Rated SEO Tools", "font-weight:800;color:#60a5fa;font-size:13px"), close);
+  const name = element("div", "", "font-weight:600;overflow-wrap:anywhere");
+  const email = element("div", "", "font-size:11px;color:#cbd5e1;overflow-wrap:anywhere");
+  const row = element("div", "", "margin-top:9px;padding-top:8px;border-top:1px solid rgba(255,255,255,.14);display:flex;justify-content:space-between;gap:12px");
+  const usage = element("strong", "\u2014", "color:#e2e8f0");
+  row.append(element("span", "Daily paraphrases", "color:#cbd5e1"), usage);
+  panel.append(title, name, email, row);
+  controls.append(workspace, history, panel);
+
+  const pill = element("button", "\u2039", "position:fixed;top:50%;right:0;transform:translateY(-50%);" + corner + "width:20px;height:44px;padding:0;border-right:0;border-radius:8px 0 0 8px;color:#60a5fa;align-items:center;justify-content:center;font:700 16px system-ui;cursor:pointer");
+  pill.id = "trst-qb-account-widget-tab";
+  pill.type = "button";
+  pill.setAttribute("aria-label", "Show Top Rated SEO Tools widget");
+  pill.setAttribute("aria-controls", panel.id);
+  document.body.append(controls, pill);
+
+  const preference = "account_widget_collapsed";
+  function setCollapsed(collapsed) {
+    panel.style.display = collapsed ? "none" : "block";
+    pill.style.display = collapsed ? "flex" : "none";
+    pill.setAttribute("aria-expanded", String(!collapsed));
+    try { localStorage.setItem(preference, collapsed ? "1" : "0"); } catch {}
+  }
+  let collapsed = false;
+  try { collapsed = localStorage.getItem(preference) === "1"; } catch {}
+  setCollapsed(collapsed);
+  close.onclick = () => { setCollapsed(true); pill.focus(); };
+  pill.onclick = () => { setCollapsed(false); close.focus(); };
+
+  function renderIdentity() {
+    const writer = window.__trstQbWriter;
+    name.textContent = writer?.name || "Writer";
+    email.textContent = writer?.email || "";
+    email.hidden = !email.textContent;
+  }
+
+  let pending = false;
+  async function update() {
+    if (pending) return;
+    pending = true;
+    try {
+      const response = await fetchUsage("/__qbtest/__trst/usage", { credentials: "same-origin", cache: "no-store" });
+      if (!response.ok) throw new Error("Usage unavailable");
+      const data = await response.json();
+      usage.textContent = data.daily_limit == null ? String(data.used) : data.used + " / " + data.daily_limit;
+    } catch {
+      usage.textContent = "Unavailable";
+    } finally {
+      renderIdentity();
+      pending = false;
+    }
+  }
+
+  renderIdentity();
+  window.addEventListener("trst-qb-writer-ready", renderIdentity);
+  window.addEventListener("trst-qb-usage", update);
+  window.addEventListener("focus", update);
+  void update();
+  setInterval(update, 15000);
+}
+
 export function bootstrapPrelude(user){
  return `(() => {
  window.__trstQbProxy=true;
@@ -39,7 +126,8 @@ export function bootstrapPrelude(user){
  XMLHttpRequest.prototype.send=function(body){if(this.trstPath?.startsWith('/api/paraphraser/'))this.setRequestHeader('x-trst-operation',operation);this.addEventListener('readystatechange',()=>{if(this.readyState===4){const id=this.getResponseHeader('x-trst-operation');if(id){operation=id;window.__trstQbHistorySaved=false;window.dispatchEvent(new Event('trst-qb-usage'));}if(this.status===429)alert('Daily limit reached');}});return send.call(this,body)};
  const style=document.createElement('style');style.textContent='[title="Log in"],[data-testid*="profile"],[data-testid*="account"]{display:none!important}';document.head.append(style);
  document.addEventListener('click',e=>{const target=e.target.closest('button,a,[role="button"]');if(target&&/^(Citation Generator|Plagiarism Checker)$/.test(target.innerText.trim())){e.preventDefault();e.stopImmediatePropagation();alert('This tool is temporarily unavailable. Please contact Admin and mention reference QB-03.');return;}if(target&&target.innerText.trim()==='History'){e.preventDefault();e.stopImmediatePropagation();window.__trstOpenHistory?.();return;}if(target&&/^(Projects|Settings|Apps and Extensions)$/.test(target.innerText.trim())){e.preventDefault();e.stopImmediatePropagation();}},true);
- const ready=()=>{const loader=document.createElement('div');loader.id='trst-qb-loader';loader.style.cssText='position:fixed;inset:0;background:#f6fbf7;z-index:2147483646;display:grid;place-items:center;font:17px Arial;color:#185629';loader.textContent='Opening your QuillBot workspace...';document.body.append(loader);const started=Date.now();let stable=0,previous=null;const watch=setInterval(()=>{const editor=document.querySelector('#paraphraser-input-box,#aidr-input-editor,[contenteditable="true"],textarea');const mounted=editor&&Object.keys(editor).some(k=>k.startsWith('__reactFiber')||k.startsWith('__reactProps'));if(window.__trstQbAuthReady&&!mounted&&Date.now()-started>15000&&document.querySelector('main,#root,[class*="page"]')){loader.remove();window.__trstQbUiReady=true;clearInterval(watch);return;}if(mounted&&window.__trstQbAuthReady){if(previous===editor)stable++;else stable=0;if(stable>=15){loader.remove();window.__trstQbUiReady=true;clearInterval(watch);}}else stable=0;previous=editor;},100);setTimeout(()=>{if(loader.isConnected)loader.textContent='QuillBot is taking longer to open. Please reload this page.';},90000);const badge=document.createElement('div');badge.style.cssText='position:fixed;bottom:12px;right:12px;background:#fff;border:1px solid #1b5e20;border-radius:10px;padding:12px;z-index:2147483647;font:13px Arial;color:#123';document.body.append(badge);const history=document.createElement('button');history.textContent='My history';history.style.cssText='position:fixed;bottom:66px;right:12px;z-index:2147483645;padding:8px 14px;background:#175f34;color:white;border:0;border-radius:8px;cursor:pointer';history.onclick=openHistory;document.body.append(history);const update=()=>fetch0('/__qbtest/__trst/usage').then(r=>r.ok?r.json():Promise.reject()).then(s=>badge.textContent='TopRated SEO Tools ? '+(window.__trstQbWriter?.name||'Writer')+' ? '+(s.daily_limit==null?s.used+' paraphrases today':s.used+'/'+s.daily_limit+' daily paraphrases')+'').catch(()=>badge.textContent='TopRated SEO Tools ? Access unavailable');update();setInterval(update,15000);};
+ const mountAccountWidget=${mountQuillBotAccountWidget.toString()};
+ const ready=()=>{const loader=document.createElement('div');loader.id='trst-qb-loader';loader.style.cssText='position:fixed;inset:0;background:#f6fbf7;z-index:2147483646;display:grid;place-items:center;font:17px Arial;color:#185629';loader.textContent='Opening your QuillBot workspace...';document.body.append(loader);const started=Date.now();let stable=0,previous=null;const watch=setInterval(()=>{const editor=document.querySelector('#paraphraser-input-box,#aidr-input-editor,[contenteditable="true"],textarea');const mounted=editor&&Object.keys(editor).some(k=>k.startsWith('__reactFiber')||k.startsWith('__reactProps'));if(window.__trstQbAuthReady&&!mounted&&Date.now()-started>15000&&document.querySelector('main,#root,[class*="page"]')){loader.remove();window.__trstQbUiReady=true;clearInterval(watch);return;}if(mounted&&window.__trstQbAuthReady){if(previous===editor)stable++;else stable=0;if(stable>=15){loader.remove();window.__trstQbUiReady=true;clearInterval(watch);}}else stable=0;previous=editor;},100);setTimeout(()=>{if(loader.isConnected)loader.textContent='QuillBot is taking longer to open. Please reload this page.';},90000);mountAccountWidget(fetch0,openHistory);};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ready,{once:true});else ready();
 })();\n`;
 }
