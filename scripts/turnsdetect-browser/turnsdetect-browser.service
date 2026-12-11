@@ -1,0 +1,17 @@
+[Unit]
+Description=TopRated TurnsDetect browser
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=trst-turnsdetect-browser
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/trst-turnsdetect-browser
+ExecStart=/usr/bin/google-chrome-stable --headless --remote-debugging-address=127.0.0.1 --remote-debugging-port=9238 --user-data-dir=/var/lib/trst-turnsdetect-browser/profile --no-first-run --no-default-browser-check --disable-dev-shm-usage https://turnsdetect.com/#/dashboard
+Restart=on-failure
+RestartSec=3
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

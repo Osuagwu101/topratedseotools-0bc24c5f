@@ -14,7 +14,7 @@ import {ClaudeAccountsCard} from "@/components/admin/ClaudeAccountsCard";
 import { requireAdminOrRedirect } from "@/lib/admin-gate";
 import { createFileRoute, Link, notFound, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { queryOptions, useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useSuspenseQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -86,6 +86,12 @@ import {
 } from "@/lib/quillbot-session.functions";
 import {
   adminGetTurnitinOriginalitySessionStatus,
+  adminGetTurnsDetectTokenStatus,
+  adminGetTurnitinRouting,
+  adminSetTurnitinRouting,
+  adminSaveTurnsDetectToken,
+  adminTestTurnsDetectToken,
+  adminRevokeTurnsDetectToken,
   adminSaveTurnitinOriginalitySession,
   adminTestTurnitinOriginalitySession,
   adminRevokeTurnitinOriginalitySession,
@@ -328,7 +334,11 @@ function AdminToolPage() {
             <StealthWriterSessionTab />
           )}
           {tab === "session" && tool.slug === "turnitin" && (
-            <TurnitinOriginalitySessionTab />
+            <div className="space-y-4">
+              <TurnitinOriginalitySessionTab />
+              <TurnsDetectSessionCard />
+              <TurnitinRoutingCard />
+            </div>
           )}
           {tab === "credentials" && <CredentialsTab tool={tool} />}
           {tab === "orders" && <OrdersTab slug={tool.slug} />}
@@ -670,6 +680,146 @@ function formatTurnitinOriginalitySessionTime(value: string | null) {
   return value
     ? new Date(value).toISOString().replace("T", " ").replace(".000Z", " UTC")
     : "Never";
+}
+
+function TurnitinRoutingCard() {
+  const { data: permissions } = useSuspenseQuery(turnitinOriginalitySessionQuery);
+  const queryClient = useQueryClient();
+  const routing = useQuery({ queryKey: ["admin-turnitin-routing"], queryFn: () => adminGetTurnitinRouting() });
+  const setRouting = useServerFn(adminSetTurnitinRouting);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+
+  async function changeProvider(provider: "originality_report" | "turnsdetect") {
+    setSaving(true);
+    setMessage("");
+    try {
+      await setRouting({ data: { provider } });
+      await queryClient.invalidateQueries({ queryKey: ["admin-turnitin-routing"] });
+      setMessage("Routing updated for new checks.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not update routing.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="space-y-3 rounded-xl border border-border bg-card p-5">
+      <h3 className="font-semibold">Provider for new Turnitin checks</h3>
+      <p className="text-sm text-muted-foreground">Checks already started stay with their assigned provider.</p>
+      {routing.data ? (
+        <label className="block space-y-2 text-sm">
+          <span>Active provider</span>
+          <select
+            className="block w-full max-w-xs rounded-lg border border-border bg-background p-2"
+            value={routing.data.provider}
+            disabled={saving || !permissions.can_manage}
+            onChange={(event) => void changeProvider(event.target.value === "turnsdetect" ? "turnsdetect" : "originality_report")}
+          >
+            <option value="originality_report">Originality.report</option>
+            <option value="turnsdetect" disabled={!routing.data.turnsDetectReady}>TurnsDetect</option>
+          </select>
+        </label>
+      ) : <p className="text-sm">{routing.isError ? "Could not load routing." : "Loading routing…"}</p>}
+      {routing.data && !routing.data.turnsDetectReady && (
+        <p className="text-sm text-muted-foreground">TurnsDetect is awaiting verification for customer submissions.</p>
+      )}
+      <p role="status" className="text-sm">{message}</p>
+    </section>
+  );
+}
+
+function TurnsDetectSessionCard() {
+  const { data: permissions } = useSuspenseQuery(turnitinOriginalitySessionQuery);
+  const queryClient = useQueryClient();
+  const status = useQuery({
+    queryKey: ["admin-turnsdetect-token"],
+    queryFn: () => adminGetTurnsDetectTokenStatus(),
+  });
+  const save = useServerFn(adminSaveTurnsDetectToken);
+  const test = useServerFn(adminTestTurnsDetectToken);
+  const revoke = useServerFn(adminRevokeTurnsDetectToken);
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  async function run(action: "save" | "test" | "remove") {
+    if (action === "remove" && !confirm("Remove the saved TurnsDetect session?")) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      if (action === "remove") {
+        await revoke();
+        setToken("");
+        setMessage("Saved TurnsDetect session removed.");
+      } else {
+        const result = action === "save" ? await save({ data: { token: token.trim() } }) : await test();
+        if (action === "save") setToken("");
+        setMessage(`Session verified. AI+PLAG credits available: ${result.aiPlagCredits}.`);
+      }
+      if (action !== "test") await queryClient.invalidateQueries({ queryKey: ["admin-turnsdetect-token"] });
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not complete the TurnsDetect session request.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const button = "rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50";
+  return (
+    <section className="space-y-3 rounded-xl border border-border bg-card p-5">
+      <h3 className="font-semibold">TurnsDetect authorised session</h3>
+      <p className="text-sm text-muted-foreground">
+        {status.isPending ? "Loading session status…" : status.isError ? "Could not load session status."
+          : status.data?.stored ? `Stored · Last changed ${formatTurnitinOriginalitySessionTime(status.data.updatedAt ?? null)}` : "No session stored."}
+      </p>
+      {permissions.can_manage && (
+        <div className="space-y-2">
+          <label htmlFor="turnsdetect-token" className="block text-sm font-medium">TurnsDetect Session ID</label>
+          <textarea
+            id="turnsdetect-token"
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+            rows={4}
+            autoComplete="off"
+            spellCheck={false}
+            data-1p-ignore="true"
+            data-lpignore="true"
+            maxLength={4200}
+            disabled={busy}
+            placeholder="Paste the TurnsDetect session value here"
+            className="w-full resize-y rounded-md border bg-background px-3 py-2 font-mono text-xs leading-relaxed"
+          />
+          <p className="text-sm text-muted-foreground">
+            While signed in to TurnsDetect, press F12 → Application → Cookies → https://turnsdetect.com,
+            find <code>vt_session</code> and copy its Value only. Paste it above. Save and Test are read-only upstream checks.
+          </p>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={button} disabled={busy || !status.data?.stored} onClick={() => void run("test")}>Test session</button>
+        {permissions.can_manage && <>
+          <button type="button" className={button} disabled={busy || !status.data?.stored} onClick={() => void run("remove")}>Revoke</button>
+          <button type="button" className={button} disabled={busy || token.trim().length < 16} onClick={() => void run("save")}>
+            {status.data?.stored ? "Replace session" : "Save session"}
+          </button>
+        </>}
+      </div>
+      {message && (
+        <p
+          role="status"
+          className={`rounded-lg border px-3 py-2 text-sm font-medium ${
+            /^(Session verified|Saved TurnsDetect session removed)/.test(message)
+              ? "border-green-600/40 bg-green-50 text-green-800"
+              : "border-red-600/40 bg-red-50 text-red-800"
+          }`}
+        >
+          {/^Session verified/.test(message) ? "✓ " : /^Saved TurnsDetect session removed/.test(message) ? "" : "✕ "}{message}
+        </p>
+      )}
+    </section>
+  );
 }
 
 function TurnitinOriginalitySessionTab() {

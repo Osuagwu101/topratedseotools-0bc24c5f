@@ -7,6 +7,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { logAdminActivity } from "@/lib/admin-audit.server";
+import { turnsDetectLoginAction } from "@/lib/turnsdetect-login-window.server";
 import {
   encryptOriginalitySession,
   normaliseOriginalitySession,
@@ -36,7 +37,7 @@ async function assertSuperAdmin(ctx: { supabase: any; userId: string }) {
   if (error) throw new Error(error.message);
   if (!data) {
     throw new Error(
-      "Only a Super Admin can replace the Originality Reports authorised session.",
+      "Only a Super Admin can manage upstream Turnitin sessions.",
     );
   }
   return admin;
@@ -169,4 +170,120 @@ export const adminRevokeTurnitinOriginalitySession = createServerFn({
     });
 
     return { ok: true, status: "revoked", updated_at: now };
+  });
+
+export const adminTestTurnsDetectSession = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    await assertAdmin(context);
+    const { testTurnsDetectBrowserSession } = await import("@/lib/turnsdetect-browser-session.server");
+    return testTurnsDetectBrowserSession();
+  });
+
+export const adminInteractWithTurnsDetectLogin = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: z.input<typeof turnsDetectLoginAction>) => turnsDetectLoginAction.parse(input))
+  .handler(async ({ context, data }) => {
+    await assertSuperAdmin(context);
+    const { useTurnsDetectLoginWindow } = await import("@/lib/turnsdetect-login-window.server");
+    return useTurnsDetectLoginWindow(data);
+  });
+
+const turnsDetectVault = "turnitin_turnsdetect_authorized_session";
+
+export const adminGetTurnsDetectTokenStatus = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const admin = await assertAdmin(context);
+    const { data, error } = await admin.from(turnsDetectVault).select("updated_at").eq("id", "primary").maybeSingle();
+    if (error) throw new Error("Could not load the TurnsDetect session status.");
+    return { stored: !!data, updatedAt: data?.updated_at as string | undefined };
+  });
+
+export const adminSaveTurnsDetectToken = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: { token: string }) => z.object({ token: z.string().min(16).max(4100) }).parse(input))
+  .handler(async ({ context, data }) => {
+    const admin = await assertSuperAdmin(context);
+    const { normalizeTurnsDetectSession, verifyTurnsDetectSession, encryptTurnsDetectSession } =
+      await import("@/lib/turnsdetect-token-session.server");
+    const token = normalizeTurnsDetectSession(data.token);
+    const result = await verifyTurnsDetectSession(token);
+    const { error } = await admin.from(turnsDetectVault).upsert({
+      id: "primary",
+      encrypted_payload: encryptTurnsDetectSession(token),
+      updated_at: new Date().toISOString(),
+      updated_by: context.userId,
+    }, { onConflict: "id" });
+    if (error) throw new Error("Could not save the TurnsDetect session.");
+    await logAdminActivity(context, {
+      action: "turnitin.turnsdetect_session_replace", area: "tools",
+      target_type: "tool_authorized_session", target_id: "turnitin",
+      details: "TurnsDetect session verified and replaced.",
+    });
+    return result;
+  });
+
+export const adminTestTurnsDetectToken = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const admin = await assertAdmin(context);
+    const { data, error } = await admin.from(turnsDetectVault).select("encrypted_payload").eq("id", "primary").maybeSingle();
+    if (error) throw new Error("Could not load the TurnsDetect session.");
+    if (!data) throw new Error("Save a TurnsDetect session first.");
+    const { decryptTurnsDetectSession, verifyTurnsDetectSession } =
+      await import("@/lib/turnsdetect-token-session.server");
+    return verifyTurnsDetectSession(decryptTurnsDetectSession(data.encrypted_payload));
+  });
+
+export const adminRevokeTurnsDetectToken = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const admin = await assertSuperAdmin(context);
+    const { error } = await admin.from(turnsDetectVault).delete().eq("id", "primary");
+    if (error) throw new Error("Could not remove the saved TurnsDetect session.");
+    await logAdminActivity(context, {
+      action: "turnitin.turnsdetect_session_revoke", area: "tools",
+      target_type: "tool_authorized_session", target_id: "turnitin",
+      details: "Saved TurnsDetect session removed.",
+    });
+    return { ok: true };
+  });
+
+const turnitinProviderInput = z.object({ provider: z.enum(["originality_report", "turnsdetect"]) });
+
+export const adminGetTurnitinRouting = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const admin = await assertAdmin(context);
+    const { data, error } = await admin.from("turnitin_routing_settings")
+      .select("provider").eq("id", "primary").single();
+    if (error) throw new Error("Could not load Turnitin routing.");
+    const { turnsDetectReadyForCustomerChecks } = await import("@/lib/turnsdetect-jobs.server");
+    return { provider: turnitinProviderInput.parse(data).provider, turnsDetectReady: turnsDetectReadyForCustomerChecks() };
+  });
+
+export const adminSetTurnitinRouting = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: z.input<typeof turnitinProviderInput>) => turnitinProviderInput.parse(input))
+  .handler(async ({ context, data }) => {
+    const admin = await assertSuperAdmin(context);
+    if (data.provider === "turnsdetect") {
+      const { checkTurnsDetectBalance, turnsDetectReadyForCustomerChecks } = await import("@/lib/turnsdetect-jobs.server");
+      if (!turnsDetectReadyForCustomerChecks()) throw new Error("TurnsDetect customer routing is not ready.");
+      if ((await checkTurnsDetectBalance(admin)).aiPlagCredits <= 0) {
+        throw new Error("The TurnsDetect account needs an AI+PLAG credit.");
+      }
+    }
+    const { error } = await admin.from("turnitin_routing_settings").upsert({
+      id: "primary", provider: data.provider,
+      updated_at: new Date().toISOString(), updated_by: context.userId,
+    }, { onConflict: "id" });
+    if (error) throw new Error("Could not save Turnitin routing.");
+    await logAdminActivity(context, {
+      action: "turnitin.routing_changed", area: "tools",
+      target_type: "tool_authorized_session", target_id: "turnitin",
+      details: `New checks will use ${data.provider}.`,
+    });
+    return data;
   });
