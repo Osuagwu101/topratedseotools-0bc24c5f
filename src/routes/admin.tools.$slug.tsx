@@ -803,7 +803,18 @@ function TurnsDetectSessionCard() {
           </button>
         </>}
       </div>
-      <p role="status" className="text-sm text-muted-foreground">{message}</p>
+      {message && (
+        <p
+          role="status"
+          className={`rounded-lg border px-3 py-2 text-sm font-medium ${
+            /^(Session verified|Saved TurnsDetect session removed)/.test(message)
+              ? "border-green-600/40 bg-green-50 text-green-800"
+              : "border-red-600/40 bg-red-50 text-red-800"
+          }`}
+        >
+          {/^Session verified/.test(message) ? "✓ " : /^Saved TurnsDetect session removed/.test(message) ? "" : "✕ "}{message}
+        </p>
+      )}
     </section>
   );
 }
