@@ -53,5 +53,14 @@ export async function verifyTurnsDetectSession(token: string) {
   if (!Number.isSafeInteger(aiPlagCredits) || aiPlagCredits < 0) {
     throw new Error("TurnsDetect did not return a valid AI+PLAG balance.");
   }
-  return { aiPlagCredits };
+  const similarity = account?.similarity_credits;
+  const similarityCredits = typeof similarity === "number" || (typeof similarity === "string" && /^\d+$/.test(similarity))
+    ? Number(similarity)
+    : null;
+  return {
+    aiPlagCredits,
+    similarityCredits: similarityCredits != null && Number.isSafeInteger(similarityCredits) && similarityCredits >= 0
+      ? similarityCredits
+      : null,
+  };
 }

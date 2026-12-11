@@ -22,9 +22,14 @@ async function loadToken(admin: any): Promise<string> {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function readTurnsDetectBalance(admin: any) {
+  return verifyTurnsDetectSession(await loadToken(admin));
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function checkTurnsDetectBalance(admin: any) {
   await assertTurnsDetectUploadBrowser();
-  return verifyTurnsDetectSession(await loadToken(admin));
+  return readTurnsDetectBalance(admin);
 }
 
 function request(token: string, path: string, init?: RequestInit) {
@@ -46,14 +51,15 @@ function jobPath(id: string) {
 export async function submitTurnsDetectDocument(admin: any, options: OriginalityUploadOptions) {
   const token = await loadToken(admin);
   const reportView = options.reportView === "match_groups" ? "class_view" : "originality";
+  const similarityOnly = options.reportFormat === "turnitin_similarity";
   const { status, id: submissionId } = await uploadInTurnsDetectBrowser(token, {
     filename: options.filename,
     mimeType: options.mimeType,
     bytes: options.bytes,
     fields: {
-      report_type: "turnitin_ai_plag",
-      report_view: reportView,
-      ...(reportView === "class_view" ? { similarity_version: "new" } : {}),
+      report_type: similarityOnly ? "turnitin_similarity" : "turnitin_ai_plag",
+      ...(!similarityOnly ? { report_view: reportView } : {}),
+      ...(similarityOnly || reportView === "class_view" ? { similarity_version: "new" } : {}),
       title: options.reportTitle,
       author: [options.authorFirstName, options.authorLastName].filter(Boolean).join(" "),
       exclude_bibliography: String(options.excludeBibliography),

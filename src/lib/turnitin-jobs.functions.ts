@@ -14,6 +14,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createServerFn } from "@tanstack/react-start";
 import { ORIGINALITY_ASTERISK_PERCENT } from "@/lib/turnitin-ai-score";
+import { MAX_WORDS_FOR_AI, MAX_WORDS_PER_FILE } from "@/lib/turnitin-word-count";
 import { DEFAULT_TURNSDETECT_UPLOAD_SETTINGS } from "@/lib/turnitin-report-preferences";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -70,6 +71,8 @@ const uploadProviderSchema = z.enum(["originality_report", "turnsdetect"]);
 
 const intentInput = z.object({
   expectedProvider: uploadProviderSchema.optional(),
+  wordCount: z.number().int().nonnegative().nullable().optional(),
+  acknowledgedAiLimit: z.boolean().optional(),
   filename: z.string().trim().min(1).max(255),
   mimeType: z.string().trim().min(1).max(150),
   sizeBytes: z.number().int().min(1).max(MAX_FILE_BYTES),
@@ -212,9 +215,24 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
     if (useTurnsDetect && data.options.excludeSmallMatches && data.options.smallMatchMode === "percent") {
       throw new Error("TurnsDetect supports small-match exclusions by word count. Select Words to continue.");
     }
-    const availableSlots = useTurnsDetect
-      ? (await checkTurnsDetectBalance(admin)).aiPlagCredits
+    if (useTurnsDetect && !data.wordCount) {
+      throw new Error("Refresh the upload form and provide the document word count before submitting.");
+    }
+    const overAiLimit = (data.wordCount ?? 0) > MAX_WORDS_FOR_AI;
+    if (!useTurnsDetect && (data.wordCount ?? 0) > MAX_WORDS_PER_FILE) {
+      throw new Error("Please split the document into parts of 50,000 words or fewer.");
+    }
+    const similarityOnly = useTurnsDetect && overAiLimit;
+    if (similarityOnly && !data.acknowledgedAiLimit) {
+      throw new Error("Confirm the AI detection word limit before continuing.");
+    }
+    const balances = useTurnsDetect ? await checkTurnsDetectBalance(admin) : null;
+    const availableSlots = balances
+      ? similarityOnly ? balances.similarityCredits : balances.aiPlagCredits
       : (await testStoredOriginalitySession(admin)).availableSlots;
+    if (similarityOnly && availableSlots == null) {
+      throw new Error("Turnitin checks are temporarily unavailable for this document.");
+    }
     if (availableSlots != null && availableSlots <= 0) {
       throw new Error(
         "Turnitin checks are temporarily unavailable because the upstream check balance is empty.",
@@ -247,7 +265,9 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
         ? data.options.smallMatchThreshold ?? null
         : null,
       report_view: data.options.reportView,
-      report_format: data.options.reportFormat ?? null,
+      report_format: useTurnsDetect
+        ? similarityOnly ? "turnitin_similarity" : null
+        : data.options.reportFormat ?? null,
       report_title: data.options.reportTitle?.trim() || originalFilename,
       author_first_name: data.options.authorFirstName?.trim() || null,
       author_last_name: data.options.authorLastName?.trim() || null,
@@ -713,7 +733,8 @@ async function syncOneJob(admin: any, userId: string, job: any) {
 
     const aiUnavailableReason =
       upstream.aiUnavailableReason ||
-      (upstream.wordCount != null && upstream.wordCount > 30_000
+      ((useTurnsDetect && job.report_format === "turnitin_similarity") ||
+        (upstream.wordCount != null && upstream.wordCount > MAX_WORDS_FOR_AI)
         ? "AI writing detection is unavailable for documents over 30,000 words."
         : upstream.wordCount != null && upstream.wordCount < 300
           ? "AI writing detection requires at least 300 words of prose."
@@ -908,7 +929,7 @@ export const retryTurnitinJob = createServerFn({ method: "POST" })
     const admin = await adminClient();
     const { data: job, error } = await admin
       .from("turnitin_jobs")
-      .select("id, user_id, status, credit_state, billing_mode, upstream_submission_id, upstream_provider")
+      .select("id, user_id, status, credit_state, billing_mode, upstream_submission_id, upstream_provider, report_format")
       .eq("id", data.jobId)
       .eq("user_id", context.userId)
       .maybeSingle();

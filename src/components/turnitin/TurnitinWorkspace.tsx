@@ -156,6 +156,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const selectedFile = selectedFiles[0] ?? null;
   const [fileWords, setFileWords] = useState<Map<File, number | null>>(new Map());
+  const [manualFileWords, setManualFileWords] = useState<Map<File, number>>(new Map());
   const [fileProgress, setFileProgress] = useState<Map<File, string>>(new Map());
   const submissionPending = useRef(false);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -261,7 +262,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
       Number(billingPolicy?.file_threshold ?? Number.MAX_SAFE_INTEGER);
   const cannotSubmitForBilling = billingUnverified || billingPaymentRequired || billingPendingCapacity;
 
-  const overFileWordLimit = wordCount.status === "done" && (wordCount.words ?? 0) > MAX_WORDS_PER_FILE;
+  const overFileWordLimit = !usesTurnsDetect && wordCount.status === "done" && (wordCount.words ?? 0) > MAX_WORDS_PER_FILE;
   const canSubmitNow = uploadSettingsReady && !!selectedFile && !overFileWordLimit && !!workspace.data?.foundationReady &&
     (workspace.data.account.billing_mode === "postpaid" ||
       workspace.data.summary.available_credits >= selectedFiles.length) && !cannotSubmitForBilling && !submitting;
@@ -618,6 +619,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   const removeFile = () => {
     setSelectedFiles([]);
     setFileWords(new Map());
+    setManualFileWords(new Map());
     setFileProgress(new Map());
     wordCountPromise.current = null;
     setWordCount({ status: "idle", words: null });
@@ -713,26 +715,32 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
       return;
     }
 
-    if (!confirmedOverLimit) {
-      let words = wordCount.words;
-      if (wordCount.status === "counting" && wordCountPromise.current) {
-        const counts = await Promise.race([
-          wordCountPromise.current,
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 20_000)),
-        ]);
-        const known = counts ? [...counts.values()].filter((count): count is number => count != null) : [];
-        words = known.length ? Math.max(...known) : null;
-      }
-      if (words != null && words > MAX_WORDS_PER_FILE) {
-        setSubmitError(
-          `This document has about ${words.toLocaleString()} words. Turnitin only checks files up to ${MAX_WORDS_PER_FILE.toLocaleString()} words, so please split it into smaller files.`,
-        );
-        return;
-      }
-      if (words != null && words > MAX_WORDS_FOR_AI) {
-        setOverLimitConfirmOpen(true);
-        return;
-      }
+    let counts = fileWords;
+    if (wordCount.status === "counting" && wordCountPromise.current) {
+      const pendingCounts = wordCountPromise.current;
+      counts = usesTurnsDetect ? await pendingCounts : await Promise.race([
+        pendingCounts,
+        new Promise<typeof fileWords>((resolve) => setTimeout(() => resolve(fileWords), 20_000)),
+      ]);
+    }
+    const getWordCount = (file: File) => {
+      const estimated = counts.get(file);
+      return usesTurnsDetect && !estimated ? manualFileWords.get(file) ?? null : estimated ?? null;
+    };
+    if (usesTurnsDetect && selectedFiles.some((file) => getWordCount(file) == null)) {
+      setSubmitError("Enter the word count for each file where TopRated could not count the words.");
+      return;
+    }
+    const largest = Math.max(0, ...selectedFiles.map((file) => getWordCount(file) ?? 0));
+    if (!usesTurnsDetect && largest > MAX_WORDS_PER_FILE) {
+      setSubmitError(
+        `This document has about ${largest.toLocaleString()} words. Turnitin only checks files up to ${MAX_WORDS_PER_FILE.toLocaleString()} words, so please split it into smaller files.`,
+      );
+      return;
+    }
+    if (!confirmedOverLimit && largest > MAX_WORDS_FOR_AI) {
+      setOverLimitConfirmOpen(true);
+      return;
     }
     setOverLimitConfirmOpen(false);
 
@@ -750,6 +758,8 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
         intent = await createTurnitinUploadIntent({
           data: {
             expectedProvider: provider,
+            wordCount: getWordCount(selectedFile),
+            acknowledgedAiLimit: confirmedOverLimit,
             filename: selectedFile.name,
             mimeType: mimeForFile(selectedFile),
             sizeBytes: selectedFile.size,
@@ -1387,6 +1397,28 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
                             ? " · word count unavailable for this file"
                             : ""}
                     </div>
+                    {usesTurnsDetect && wordCount.status !== "counting" && !fileWords.get(file) && (
+                      <label className="mt-2 block text-xs font-medium">
+                        Enter word count for this file
+                        <input
+                          type="number"
+                          min={1}
+                          step={1}
+                          value={manualFileWords.get(file) ?? ""}
+                          disabled={submitting}
+                          onChange={(event) => {
+                            const words = event.target.valueAsNumber;
+                            setManualFileWords((current) => {
+                              const next = new Map(current);
+                              if (Number.isSafeInteger(words) && words > 0) next.set(file, words);
+                              else next.delete(file);
+                              return next;
+                            });
+                          }}
+                          className="mt-1 block w-32 rounded-md border border-input bg-background px-2 py-1"
+                        />
+                      </label>
+                    )}
                     {fileProgress.get(file) ? <div role="status" className="text-xs text-muted-foreground">{fileProgress.get(file)}</div> : null}
                   </div>
                 </div>
@@ -1431,7 +1463,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               Over 50,000 words: Turnitin cannot check files this long. Please split the document into parts of 50,000 words or fewer.
             </p>
-          ) : selectedFile && wordCount.status === "done" && (wordCount.words ?? 0) > MAX_WORDS_FOR_AI ? (
+          ) : !usesTurnsDetect && selectedFile && wordCount.status === "done" && (wordCount.words ?? 0) > MAX_WORDS_FOR_AI ? (
             <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs leading-5 text-amber-700">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               Over 30,000 words: AI detection will not be available for this document. You will get the similarity report only, and the check is charged as normal.
@@ -1702,7 +1734,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
                 <AlertDialogTitle>No AI report for this document</AlertDialogTitle>
                 <AlertDialogDescription>
                   At least one selected document has about {(wordCount.words ?? 0).toLocaleString()} words, which is over the 30,000-word limit for AI detection.
-                  Only a similarity report will be produced for documents over that limit. Each accepted document still uses one check at the normal price
+                  {usesTurnsDetect ? "Each accepted document still uses one check at the normal price" : "Only a similarity report will be produced for documents over that limit. Each accepted document still uses one check at the normal price"}
                   {isPostpaid ? " on your Postpaid account" : " (1 credit)"}.
                 </AlertDialogDescription>
               </AlertDialogHeader>

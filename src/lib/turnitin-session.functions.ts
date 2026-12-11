@@ -263,6 +263,22 @@ export const adminGetTurnitinRouting = createServerFn({ method: "GET" })
     return { provider: turnitinProviderInput.parse(data).provider, turnsDetectReady: turnsDetectReadyForCustomerChecks() };
   });
 
+export const adminGetTurnitinUpstreamBalances = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const admin = await assertAdmin(context);
+    const { readTurnsDetectBalance } = await import("@/lib/turnsdetect-jobs.server");
+    const [originality, turnsDetect] = await Promise.allSettled([
+      testStoredOriginalitySession(admin),
+      readTurnsDetectBalance(admin),
+    ]);
+    return {
+      originalityChecks: originality.status === "fulfilled" ? originality.value.availableSlots : null,
+      turnsDetectAiSimilarity: turnsDetect.status === "fulfilled" ? turnsDetect.value.aiPlagCredits : null,
+      turnsDetectSimilarity: turnsDetect.status === "fulfilled" ? turnsDetect.value.similarityCredits : null,
+    };
+  });
+
 export const adminSetTurnitinRouting = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: z.input<typeof turnitinProviderInput>) => turnitinProviderInput.parse(input))
@@ -271,8 +287,9 @@ export const adminSetTurnitinRouting = createServerFn({ method: "POST" })
     if (data.provider === "turnsdetect") {
       const { checkTurnsDetectBalance, turnsDetectReadyForCustomerChecks } = await import("@/lib/turnsdetect-jobs.server");
       if (!turnsDetectReadyForCustomerChecks()) throw new Error("TurnsDetect customer routing is not ready.");
-      if ((await checkTurnsDetectBalance(admin)).aiPlagCredits <= 0) {
-        throw new Error("The TurnsDetect account needs an AI+PLAG credit.");
+      const balance = await checkTurnsDetectBalance(admin);
+      if (balance.aiPlagCredits <= 0 && (balance.similarityCredits ?? 0) <= 0) {
+        throw new Error("The TurnsDetect account needs an upstream check credit.");
       }
     }
     const { error } = await admin.from("turnitin_routing_settings").upsert({
