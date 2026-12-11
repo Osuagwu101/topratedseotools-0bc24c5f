@@ -1549,7 +1549,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
               </div>
             </div>
 
-            <details open={usesTurnsDetect || undefined} className="group mt-4 rounded-xl border bg-muted/20">
+            <details className="group mt-4 rounded-xl border bg-muted/20" open={usesTurnsDetect || undefined}>
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
                 <span className="flex items-center gap-2"><SlidersHorizontal className="h-4 w-4 text-primary" /> Advanced Options</span>
                 <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
