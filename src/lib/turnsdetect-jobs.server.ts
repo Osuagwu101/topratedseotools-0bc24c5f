@@ -44,6 +44,10 @@ export async function submitTurnsDetectDocument(admin: any, options: Originality
   const form = new FormData();
   form.append("file", new Blob([Uint8Array.from(options.bytes)], { type: options.mimeType }), options.filename);
   form.set("report_type", "turnitin_ai_plag");
+  // Turnitin job rows store the two layout choices in the shared report_view column.
+  const reportView = options.reportView === "match_groups" ? "class_view" : "originality";
+  form.set("report_view", reportView);
+  if (reportView === "class_view") form.set("similarity_version", "new");
   form.set("title", options.reportTitle);
   form.set("author", [options.authorFirstName, options.authorLastName].filter(Boolean).join(" "));
   form.set("exclude_bibliography", String(options.excludeBibliography));
