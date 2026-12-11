@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { LegalPage } from "@/components/site/LegalPage";
 
 export const Route = createFileRoute("/privacy")({
@@ -20,6 +20,7 @@ export const Route = createFileRoute("/privacy")({
         <li>To operate, maintain, and improve the service</li>
         <li>To process payments and manage subscriptions</li>
         <li>To communicate with you about your account</li>
+        <li>To send giveaways and special offers when you subscribe on the <Link to="/email-offers">Email Offers</Link> page. You can unsubscribe there or from any offer email.</li>
         <li>To detect, prevent, and address abuse and fraud</li>
       </ul>
       <h2>Data retention</h2>

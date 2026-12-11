@@ -21,6 +21,7 @@ import { Route as NgRouteImport } from './routes/ng'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as GhRouteImport } from './routes/gh'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
+import { Route as EmailOffersRouteImport } from './routes/email-offers'
 import { Route as CookiesRouteImport } from './routes/cookies'
 import { Route as ContactRouteImport } from './routes/contact'
 import { Route as BlogRouteImport } from './routes/blog'
@@ -186,6 +187,11 @@ const GhRoute = GhRouteImport.update({
 const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
   id: '/forgot-password',
   path: '/forgot-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EmailOffersRoute = EmailOffersRouteImport.update({
+  id: '/email-offers',
+  path: '/email-offers',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CookiesRoute = CookiesRouteImport.update({
@@ -751,6 +757,7 @@ export interface FileRoutesByFullPath {
   '/blog': typeof BlogRouteWithChildren
   '/contact': typeof ContactRoute
   '/cookies': typeof CookiesRoute
+  '/email-offers': typeof EmailOffersRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/gh': typeof GhRoute
   '/login': typeof LoginRoute
@@ -869,6 +876,7 @@ export interface FileRoutesByTo {
   '/about': typeof AboutRoute
   '/contact': typeof ContactRoute
   '/cookies': typeof CookiesRoute
+  '/email-offers': typeof EmailOffersRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/gh': typeof GhRoute
   '/login': typeof LoginRoute
@@ -983,6 +991,7 @@ export interface FileRoutesById {
   '/blog': typeof BlogRouteWithChildren
   '/contact': typeof ContactRoute
   '/cookies': typeof CookiesRoute
+  '/email-offers': typeof EmailOffersRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/gh': typeof GhRoute
   '/login': typeof LoginRoute
@@ -1104,6 +1113,7 @@ export interface FileRouteTypes {
     | '/blog'
     | '/contact'
     | '/cookies'
+    | '/email-offers'
     | '/forgot-password'
     | '/gh'
     | '/login'
@@ -1222,6 +1232,7 @@ export interface FileRouteTypes {
     | '/about'
     | '/contact'
     | '/cookies'
+    | '/email-offers'
     | '/forgot-password'
     | '/gh'
     | '/login'
@@ -1335,6 +1346,7 @@ export interface FileRouteTypes {
     | '/blog'
     | '/contact'
     | '/cookies'
+    | '/email-offers'
     | '/forgot-password'
     | '/gh'
     | '/login'
@@ -1456,6 +1468,7 @@ export interface RootRouteChildren {
   BlogRoute: typeof BlogRouteWithChildren
   ContactRoute: typeof ContactRoute
   CookiesRoute: typeof CookiesRoute
+  EmailOffersRoute: typeof EmailOffersRoute
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   GhRoute: typeof GhRoute
   LoginRoute: typeof LoginRoute
@@ -1589,6 +1602,13 @@ declare module '@tanstack/react-router' {
       path: '/forgot-password'
       fullPath: '/forgot-password'
       preLoaderRoute: typeof ForgotPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/email-offers': {
+      id: '/email-offers'
+      path: '/email-offers'
+      fullPath: '/email-offers'
+      preLoaderRoute: typeof EmailOffersRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/cookies': {
@@ -2559,6 +2579,7 @@ const rootRouteChildren: RootRouteChildren = {
   BlogRoute: BlogRouteWithChildren,
   ContactRoute: ContactRoute,
   CookiesRoute: CookiesRoute,
+  EmailOffersRoute: EmailOffersRoute,
   ForgotPasswordRoute: ForgotPasswordRoute,
   GhRoute: GhRoute,
   LoginRoute: LoginRoute,
