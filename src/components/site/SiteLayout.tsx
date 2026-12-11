@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Navbar } from "./Navbar";
 import { Footer } from "./Footer";
+import { QuillBotGiveaway } from "./QuillBotGiveaway";
 import { useCatalogRegistration } from "@/hooks/use-catalog-registration";
 
 export function SiteLayout({ children }: { children: ReactNode }) {
@@ -9,7 +10,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col">
       <Navbar />
-      <main className="flex-1">{children}</main>
+      <main className="flex-1"><QuillBotGiveaway />{children}</main>
       <Footer />
     </div>
   );

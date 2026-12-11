@@ -14,6 +14,7 @@ import { Route as ToolsRouteImport } from './routes/tools'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as RegisterRouteImport } from './routes/register'
+import { Route as QuillbotGiveawayRouteImport } from './routes/quillbot-giveaway'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as NgRouteImport } from './routes/ng'
@@ -122,6 +123,7 @@ import { Route as AuthenticatedOrderSlugRouteImport } from './routes/_authentica
 import { Route as ApiPublicWebhooksPaystackRouteImport } from './routes/api.public.webhooks.paystack'
 import { Route as ApiPublicWebhooksMonnifyRouteImport } from './routes/api.public.webhooks.monnify'
 import { Route as ApiPublicWebhooksFlutterwaveRouteImport } from './routes/api.public.webhooks.flutterwave'
+import { Route as ApiPublicHooksQuillbotSignedOutRouteImport } from './routes/api.public.hooks.quillbot-signed-out'
 import { Route as ApiPublicHooksEmailDispatcherRouteImport } from './routes/api.public.hooks.email-dispatcher'
 import { Route as ApiPublicHooksAutoFulfilPrivateRouteImport } from './routes/api.public.hooks.auto-fulfil-private'
 import { Route as AdminBlogIdEditRouteImport } from './routes/admin.blog.$id.edit'
@@ -149,6 +151,11 @@ const ResetPasswordRoute = ResetPasswordRouteImport.update({
 const RegisterRoute = RegisterRouteImport.update({
   id: '/register',
   path: '/register',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const QuillbotGiveawayRoute = QuillbotGiveawayRouteImport.update({
+  id: '/quillbot-giveaway',
+  path: '/quillbot-giveaway',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PrivacyRoute = PrivacyRouteImport.update({
@@ -714,6 +721,12 @@ const ApiPublicWebhooksFlutterwaveRoute =
     path: '/api/public/webhooks/flutterwave',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksQuillbotSignedOutRoute =
+  ApiPublicHooksQuillbotSignedOutRouteImport.update({
+    id: '/api/public/hooks/quillbot-signed-out',
+    path: '/api/public/hooks/quillbot-signed-out',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksEmailDispatcherRoute =
   ApiPublicHooksEmailDispatcherRouteImport.update({
     id: '/api/public/hooks/email-dispatcher',
@@ -744,6 +757,7 @@ export interface FileRoutesByFullPath {
   '/ng': typeof NgRoute
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
+  '/quillbot-giveaway': typeof QuillbotGiveawayRoute
   '/register': typeof RegisterRoute
   '/reset-password': typeof ResetPasswordRoute
   '/terms': typeof TermsRoute
@@ -845,6 +859,7 @@ export interface FileRoutesByFullPath {
   '/admin/blog/$id/edit': typeof AdminBlogIdEditRoute
   '/api/public/hooks/auto-fulfil-private': typeof ApiPublicHooksAutoFulfilPrivateRoute
   '/api/public/hooks/email-dispatcher': typeof ApiPublicHooksEmailDispatcherRoute
+  '/api/public/hooks/quillbot-signed-out': typeof ApiPublicHooksQuillbotSignedOutRoute
   '/api/public/webhooks/flutterwave': typeof ApiPublicWebhooksFlutterwaveRoute
   '/api/public/webhooks/monnify': typeof ApiPublicWebhooksMonnifyRoute
   '/api/public/webhooks/paystack': typeof ApiPublicWebhooksPaystackRoute
@@ -860,6 +875,7 @@ export interface FileRoutesByTo {
   '/ng': typeof NgRoute
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
+  '/quillbot-giveaway': typeof QuillbotGiveawayRoute
   '/register': typeof RegisterRoute
   '/reset-password': typeof ResetPasswordRoute
   '/terms': typeof TermsRoute
@@ -954,6 +970,7 @@ export interface FileRoutesByTo {
   '/admin/blog/$id/edit': typeof AdminBlogIdEditRoute
   '/api/public/hooks/auto-fulfil-private': typeof ApiPublicHooksAutoFulfilPrivateRoute
   '/api/public/hooks/email-dispatcher': typeof ApiPublicHooksEmailDispatcherRoute
+  '/api/public/hooks/quillbot-signed-out': typeof ApiPublicHooksQuillbotSignedOutRoute
   '/api/public/webhooks/flutterwave': typeof ApiPublicWebhooksFlutterwaveRoute
   '/api/public/webhooks/monnify': typeof ApiPublicWebhooksMonnifyRoute
   '/api/public/webhooks/paystack': typeof ApiPublicWebhooksPaystackRoute
@@ -972,6 +989,7 @@ export interface FileRoutesById {
   '/ng': typeof NgRoute
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
+  '/quillbot-giveaway': typeof QuillbotGiveawayRoute
   '/register': typeof RegisterRoute
   '/reset-password': typeof ResetPasswordRoute
   '/terms': typeof TermsRoute
@@ -1073,6 +1091,7 @@ export interface FileRoutesById {
   '/admin/blog/$id/edit': typeof AdminBlogIdEditRoute
   '/api/public/hooks/auto-fulfil-private': typeof ApiPublicHooksAutoFulfilPrivateRoute
   '/api/public/hooks/email-dispatcher': typeof ApiPublicHooksEmailDispatcherRoute
+  '/api/public/hooks/quillbot-signed-out': typeof ApiPublicHooksQuillbotSignedOutRoute
   '/api/public/webhooks/flutterwave': typeof ApiPublicWebhooksFlutterwaveRoute
   '/api/public/webhooks/monnify': typeof ApiPublicWebhooksMonnifyRoute
   '/api/public/webhooks/paystack': typeof ApiPublicWebhooksPaystackRoute
@@ -1091,6 +1110,7 @@ export interface FileRouteTypes {
     | '/ng'
     | '/pricing'
     | '/privacy'
+    | '/quillbot-giveaway'
     | '/register'
     | '/reset-password'
     | '/terms'
@@ -1192,6 +1212,7 @@ export interface FileRouteTypes {
     | '/admin/blog/$id/edit'
     | '/api/public/hooks/auto-fulfil-private'
     | '/api/public/hooks/email-dispatcher'
+    | '/api/public/hooks/quillbot-signed-out'
     | '/api/public/webhooks/flutterwave'
     | '/api/public/webhooks/monnify'
     | '/api/public/webhooks/paystack'
@@ -1207,6 +1228,7 @@ export interface FileRouteTypes {
     | '/ng'
     | '/pricing'
     | '/privacy'
+    | '/quillbot-giveaway'
     | '/register'
     | '/reset-password'
     | '/terms'
@@ -1301,6 +1323,7 @@ export interface FileRouteTypes {
     | '/admin/blog/$id/edit'
     | '/api/public/hooks/auto-fulfil-private'
     | '/api/public/hooks/email-dispatcher'
+    | '/api/public/hooks/quillbot-signed-out'
     | '/api/public/webhooks/flutterwave'
     | '/api/public/webhooks/monnify'
     | '/api/public/webhooks/paystack'
@@ -1318,6 +1341,7 @@ export interface FileRouteTypes {
     | '/ng'
     | '/pricing'
     | '/privacy'
+    | '/quillbot-giveaway'
     | '/register'
     | '/reset-password'
     | '/terms'
@@ -1419,6 +1443,7 @@ export interface FileRouteTypes {
     | '/admin/blog/$id/edit'
     | '/api/public/hooks/auto-fulfil-private'
     | '/api/public/hooks/email-dispatcher'
+    | '/api/public/hooks/quillbot-signed-out'
     | '/api/public/webhooks/flutterwave'
     | '/api/public/webhooks/monnify'
     | '/api/public/webhooks/paystack'
@@ -1437,6 +1462,7 @@ export interface RootRouteChildren {
   NgRoute: typeof NgRoute
   PricingRoute: typeof PricingRoute
   PrivacyRoute: typeof PrivacyRoute
+  QuillbotGiveawayRoute: typeof QuillbotGiveawayRoute
   RegisterRoute: typeof RegisterRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   TermsRoute: typeof TermsRoute
@@ -1473,6 +1499,7 @@ export interface RootRouteChildren {
   ApiSsoSneakwriteConsumeRoute: typeof ApiSsoSneakwriteConsumeRoute
   ApiPublicHooksAutoFulfilPrivateRoute: typeof ApiPublicHooksAutoFulfilPrivateRoute
   ApiPublicHooksEmailDispatcherRoute: typeof ApiPublicHooksEmailDispatcherRoute
+  ApiPublicHooksQuillbotSignedOutRoute: typeof ApiPublicHooksQuillbotSignedOutRoute
   ApiPublicWebhooksFlutterwaveRoute: typeof ApiPublicWebhooksFlutterwaveRoute
   ApiPublicWebhooksMonnifyRoute: typeof ApiPublicWebhooksMonnifyRoute
   ApiPublicWebhooksPaystackRoute: typeof ApiPublicWebhooksPaystackRoute
@@ -1513,6 +1540,13 @@ declare module '@tanstack/react-router' {
       path: '/register'
       fullPath: '/register'
       preLoaderRoute: typeof RegisterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/quillbot-giveaway': {
+      id: '/quillbot-giveaway'
+      path: '/quillbot-giveaway'
+      fullPath: '/quillbot-giveaway'
+      preLoaderRoute: typeof QuillbotGiveawayRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/privacy': {
@@ -2271,6 +2305,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicWebhooksFlutterwaveRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/quillbot-signed-out': {
+      id: '/api/public/hooks/quillbot-signed-out'
+      path: '/api/public/hooks/quillbot-signed-out'
+      fullPath: '/api/public/hooks/quillbot-signed-out'
+      preLoaderRoute: typeof ApiPublicHooksQuillbotSignedOutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/email-dispatcher': {
       id: '/api/public/hooks/email-dispatcher'
       path: '/api/public/hooks/email-dispatcher'
@@ -2524,6 +2565,7 @@ const rootRouteChildren: RootRouteChildren = {
   NgRoute: NgRoute,
   PricingRoute: PricingRoute,
   PrivacyRoute: PrivacyRoute,
+  QuillbotGiveawayRoute: QuillbotGiveawayRoute,
   RegisterRoute: RegisterRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   TermsRoute: TermsRoute,
@@ -2566,6 +2608,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiSsoSneakwriteConsumeRoute: ApiSsoSneakwriteConsumeRoute,
   ApiPublicHooksAutoFulfilPrivateRoute: ApiPublicHooksAutoFulfilPrivateRoute,
   ApiPublicHooksEmailDispatcherRoute: ApiPublicHooksEmailDispatcherRoute,
+  ApiPublicHooksQuillbotSignedOutRoute: ApiPublicHooksQuillbotSignedOutRoute,
   ApiPublicWebhooksFlutterwaveRoute: ApiPublicWebhooksFlutterwaveRoute,
   ApiPublicWebhooksMonnifyRoute: ApiPublicWebhooksMonnifyRoute,
   ApiPublicWebhooksPaystackRoute: ApiPublicWebhooksPaystackRoute,
