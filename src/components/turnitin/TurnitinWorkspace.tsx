@@ -41,6 +41,7 @@ import {
 import {
   cancelTurnitinUpload,
   createTurnitinUploadIntent,
+  getMyTurnitinUploadProvider,
   submitTurnitinJob,
   syncMyTurnitinJobs,
 } from "@/lib/turnitin-jobs.functions";
@@ -51,6 +52,7 @@ import { getActiveGatewayInfo } from "@/lib/active-gateway.functions";
 import { shouldShowOriginalityAsteriskPercent } from "@/lib/turnitin-ai-score";
 import { TurnitinReportSettingsButton } from "@/components/turnitin/TurnitinReportSettingsButton";
 import { getMyTurnitinReportPreferences } from "@/lib/turnitin-report-preferences.functions";
+import { DEFAULT_TURNSDETECT_UPLOAD_SETTINGS } from "@/lib/turnitin-report-preferences";
 import {
   initializeTurnitinCreditPurchase,
   reconcileLatestTurnitinCreditPurchase,
@@ -192,7 +194,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   const [paymentMessage, setPaymentMessage] = useState<string | null>(null);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const settingsApplied = useRef(false);
+  const [settingsProvider, setSettingsProvider] = useState<"originality_report" | "turnsdetect">();
 
   const workspace = useQuery({
     queryKey: ["turnitin-workspace"],
@@ -209,15 +211,26 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
     },
   });
 
+  const canConfigureUpload = isAuthenticated && (view === "submit" || view === "all");
+  const uploadProvider = useQuery({
+    queryKey: ["turnitin-upload-provider"],
+    queryFn: getMyTurnitinUploadProvider,
+    enabled: canConfigureUpload,
+    refetchOnMount: "always",
+  });
+  const provider = uploadProvider.data;
+  const usesTurnsDetect = provider === "turnsdetect";
+  const uploadSettingsReady = !!provider && settingsProvider === provider && !uploadProvider.isError;
   const reportPreferences = useQuery({
     queryKey: ["turnitin-report-preferences"],
     queryFn: getMyTurnitinReportPreferences,
-    enabled: isAuthenticated && (view === "submit" || view === "all"),
+    enabled: canConfigureUpload && provider === "originality_report",
     staleTime: 60_000,
   });
   useEffect(() => {
-    if (!reportPreferences.data || settingsApplied.current || selectedFile || submitting) return;
-    const p = reportPreferences.data;
+    if (!provider || settingsProvider === provider || submitting) return;
+    const p = provider === "turnsdetect" ? DEFAULT_TURNSDETECT_UPLOAD_SETTINGS : reportPreferences.data;
+    if (!p) return;
     setReportView(p.reportView);
     setExcludeBibliography(p.excludeBibliography);
     setExcludeQuotes(p.excludeQuotes);
@@ -225,8 +238,8 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
     setExcludeSmallMatches(p.excludeSmallMatches);
     setSmallMatchMode(p.smallMatchMode);
     setSmallMatchThreshold(p.smallMatchThreshold);
-    settingsApplied.current = true;
-  }, [reportPreferences.data, selectedFile, submitting]);
+    setSettingsProvider(provider);
+  }, [provider, reportPreferences.data, settingsProvider, submitting]);
 
   const postpaidInvoices = useQuery({
     queryKey: ["turnitin-postpaid-invoices"],
@@ -249,7 +262,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   const cannotSubmitForBilling = billingUnverified || billingPaymentRequired || billingPendingCapacity;
 
   const overFileWordLimit = wordCount.status === "done" && (wordCount.words ?? 0) > MAX_WORDS_PER_FILE;
-  const canSubmitNow = !!selectedFile && !overFileWordLimit && !!workspace.data?.foundationReady &&
+  const canSubmitNow = uploadSettingsReady && !!selectedFile && !overFileWordLimit && !!workspace.data?.foundationReady &&
     (workspace.data.account.billing_mode === "postpaid" ||
       workspace.data.summary.available_credits >= selectedFiles.length) && !cannotSubmitForBilling && !submitting;
   useEffect(() => {
@@ -667,6 +680,10 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   };
 
   const executeChecks = async (confirmedOverLimit = false) => {
+    if (!uploadSettingsReady || !provider) {
+      setSubmitError("Report settings could not be loaded. Try again before submitting.");
+      return;
+    }
     if (cannotSubmitForBilling) {
       setSubmitError(billingPaymentRequired
         ? "Payment required: your postpaid billing limit has been reached. Pay your outstanding balance to submit another file."
@@ -732,6 +749,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
       try {
         intent = await createTurnitinUploadIntent({
           data: {
+            expectedProvider: provider,
             filename: selectedFile.name,
             mimeType: mimeForFile(selectedFile),
             sizeBytes: selectedFile.size,
@@ -791,7 +809,10 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
         }
       }
     }
-    await qc.invalidateQueries({ queryKey: ["turnitin-workspace"] });
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ["turnitin-workspace"] }),
+      qc.invalidateQueries({ queryKey: ["turnitin-upload-provider"] }),
+    ]);
     const remaining = selectedFiles.filter((file) => !handled.has(file));
     if (!errors.length) {
       removeFile();
@@ -1464,125 +1485,146 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
                 </label>
               </div>
               <p className="text-[11px] leading-5 text-muted-foreground">
-                The title and author name entered here are sent to Originality Reports and are used for the generated report. Default author: Top Rated Writing Services.
+                The report provider uses this title and author name to generate the report. Default author: Top Rated Writing Services.
               </p>
             </div>
           </div>
 
-          <div className="mt-5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Similarity report view
+          {!uploadSettingsReady && (
+            <p role="status" className="mt-5 text-sm text-muted-foreground">
+              {uploadProvider.isError || (provider === "originality_report" && reportPreferences.isError) ? (
+                <>
+                  Could not load report settings.{" "}
+                  <button type="button" className="underline" onClick={() => {
+                    void uploadProvider.refetch();
+                    if (provider === "originality_report") void reportPreferences.refetch();
+                  }}>Try again</button>
+                </>
+              ) : "Loading report settings…"}
+            </p>
+          )}
+          <fieldset disabled={submitting} hidden={!uploadSettingsReady}>
+            <div className="mt-5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  {usesTurnsDetect ? "Report view" : "Similarity report view"}
+                </div>
+                <div className="text-[11px] text-muted-foreground">Choose how your report looks</div>
               </div>
-              <div className="text-[11px] text-muted-foreground">Choose how your report looks</div>
-            </div>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={() => setReportView("sources")}
-                className={`rounded-xl border p-4 text-left transition ${
-                  reportView === "sources"
-                    ? "border-primary bg-primary/5 ring-1 ring-primary/20"
-                    : "bg-background/50 hover:border-primary/40"
-                }`}
-              >
-                <div className="text-sm font-semibold">Sources</div>
-                <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                  Classic layout with numbered, colour-coded sources.
-                </p>
-              </button>
-              <button
-                type="button"
-                onClick={() => setReportView("match_groups")}
-                className={`rounded-xl border p-4 text-left transition ${
-                  reportView === "match_groups"
-                    ? "border-primary bg-primary/5 ring-1 ring-primary/20"
-                    : "bg-background/50 hover:border-primary/40"
-                }`}
-              >
-                <div className="text-sm font-semibold">Match groups</div>
-                <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                  Highlights coloured by match group, with the group icon beside every source.
-                </p>
-              </button>
-            </div>
-          </div>
-
-          <details className="group mt-4 rounded-xl border bg-muted/20">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
-              <span className="flex items-center gap-2"><SlidersHorizontal className="h-4 w-4 text-primary" /> Advanced Options</span>
-              <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
-            </summary>
-            <div className="grid gap-2 border-t p-3">
-              <OptionToggle
-                checked={excludeBibliography}
-                onChange={setExcludeBibliography}
-                label="Exclude bibliography"
-                description="Reference lists and reference entries."
-              />
-              <OptionToggle
-                checked={excludeQuotes}
-                onChange={setExcludeQuotes}
-                label="Exclude quotes"
-                description="Text inside quotation marks."
-              />
-              <OptionToggle
-                checked={excludeCitations}
-                onChange={setExcludeCitations}
-                label="Exclude cited text"
-                description="In-text citations such as (Smith, 2019)."
-              />
-              <OptionToggle
-                checked={excludeSmallMatches}
-                onChange={setExcludeSmallMatches}
-                label="Exclude small matches"
-                description="Ignore matches below a word count, or sources below a percentage."
-              />
-            </div>
-
-          {excludeSmallMatches ? (
-            <div className="mt-4 grid gap-3 rounded-xl border bg-muted/20 p-4 sm:grid-cols-[1fr_140px]">
-              <div>
-                <label className="text-xs font-medium">Small-match threshold</label>
-                <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
-                  Ignore matches below the selected word count or percentage.
-                </p>
-              </div>
-              <div className="grid grid-cols-[1fr_auto] gap-2">
-                <input
-                  type="number"
-                  min={smallMatchMode === "percent" ? 1 : 8}
-                  max={smallMatchMode === "percent" ? 50 : 200}
-                  value={smallMatchThreshold}
-                  onChange={(e) => {
-                    const min = smallMatchMode === "percent" ? 1 : 8;
-                    const max = smallMatchMode === "percent" ? 50 : 200;
-                    setSmallMatchThreshold(
-                      Math.min(max, Math.max(min, Math.floor(Number(e.target.value) || min))),
-                    );
-                  }}
-                  className="min-w-0 rounded-md border border-input bg-background px-2 py-2 text-sm"
-                />
-                <select
-                  value={smallMatchMode}
-                  onChange={(e) => {
-                    const mode = e.target.value === "percent" ? "percent" : "words";
-                    setSmallMatchMode(mode);
-                    setSmallMatchThreshold((current) =>
-                      mode === "percent"
-                        ? Math.min(50, Math.max(1, current))
-                        : Math.min(200, Math.max(8, current)),
-                    );
-                  }}
-                  className="rounded-md border border-input bg-background px-2 py-2 text-xs"
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  aria-pressed={reportView === "sources"}
+                  onClick={() => setReportView("sources")}
+                  className={`rounded-xl border p-4 text-left transition ${
+                    reportView === "sources"
+                      ? "border-primary bg-primary/5 ring-1 ring-primary/20"
+                      : "bg-background/50 hover:border-primary/40"
+                  }`}
                 >
-                  <option value="words">words</option>
-                  <option value="percent">%</option>
-                </select>
+                  <div className="text-sm font-semibold">{usesTurnsDetect ? "Turnitin Originality" : "Sources"}</div>
+                  {!usesTurnsDetect && (
+                    <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                      Classic layout with numbered, colour-coded sources.
+                    </p>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={reportView === "match_groups"}
+                  onClick={() => setReportView("match_groups")}
+                  className={`rounded-xl border p-4 text-left transition ${
+                    reportView === "match_groups"
+                      ? "border-primary bg-primary/5 ring-1 ring-primary/20"
+                      : "bg-background/50 hover:border-primary/40"
+                  }`}
+                >
+                  <div className="text-sm font-semibold">{usesTurnsDetect ? "Class view" : "Match groups"}</div>
+                  {!usesTurnsDetect && (
+                    <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                      Highlights coloured by match group, with the group icon beside every source.
+                    </p>
+                  )}
+                </button>
               </div>
             </div>
-          ) : null}
-          </details>
+
+            <details open={usesTurnsDetect || undefined} className="group mt-4 rounded-xl border bg-muted/20">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+                <span className="flex items-center gap-2"><SlidersHorizontal className="h-4 w-4 text-primary" /> Advanced Options</span>
+                <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="grid gap-2 border-t p-3">
+                <OptionToggle
+                  checked={excludeBibliography}
+                  onChange={setExcludeBibliography}
+                  label="Exclude bibliography"
+                  description="Reference lists and reference entries."
+                />
+                <OptionToggle
+                  checked={excludeQuotes}
+                  onChange={setExcludeQuotes}
+                  label="Exclude quotes"
+                  description="Text inside quotation marks."
+                />
+                <OptionToggle
+                  checked={excludeCitations}
+                  onChange={setExcludeCitations}
+                  label="Exclude cited text"
+                  description="In-text citations such as (Smith, 2019)."
+                />
+                <OptionToggle
+                  checked={excludeSmallMatches}
+                  onChange={setExcludeSmallMatches}
+                  label="Exclude small matches"
+                  description={usesTurnsDetect ? "Ignore matches below a word count." : "Ignore matches below a word count, or sources below a percentage."}
+                />
+              </div>
+
+            {excludeSmallMatches ? (
+              <div className="mt-4 grid gap-3 rounded-xl border bg-muted/20 p-4 sm:grid-cols-[1fr_140px]">
+                <div>
+                  <label className="text-xs font-medium">Small-match threshold</label>
+                  <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
+                    {usesTurnsDetect ? "Ignore matches below the selected word count." : "Ignore matches below the selected word count or percentage."}
+                  </p>
+                </div>
+                <div className="grid grid-cols-[1fr_auto] gap-2">
+                  <input
+                    type="number"
+                    min={smallMatchMode === "percent" ? 1 : 8}
+                    max={smallMatchMode === "percent" ? 50 : 200}
+                    value={smallMatchThreshold}
+                    onChange={(e) => {
+                      const min = smallMatchMode === "percent" ? 1 : 8;
+                      const max = smallMatchMode === "percent" ? 50 : 200;
+                      setSmallMatchThreshold(
+                        Math.min(max, Math.max(min, Math.floor(Number(e.target.value) || min))),
+                      );
+                    }}
+                    className="min-w-0 rounded-md border border-input bg-background px-2 py-2 text-sm"
+                  />
+                  <select
+                    value={smallMatchMode}
+                    onChange={(e) => {
+                      const mode = e.target.value === "percent" ? "percent" : "words";
+                      setSmallMatchMode(mode);
+                      setSmallMatchThreshold((current) =>
+                        mode === "percent"
+                          ? Math.min(50, Math.max(1, current))
+                          : Math.min(200, Math.max(8, current)),
+                      );
+                    }}
+                    className="rounded-md border border-input bg-background px-2 py-2 text-xs"
+                  >
+                    <option value="words">words</option>
+                    {!usesTurnsDetect && <option value="percent">%</option>}
+                  </select>
+                </div>
+              </div>
+            ) : null}
+            </details>
+          </fieldset>
 
           <div className="mt-5 rounded-xl border border-blue-500/30 bg-blue-500/5 p-4">
             <div className="flex items-center gap-2 text-sm font-semibold">
@@ -1596,7 +1638,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
               <li><strong className="text-foreground">Language:</strong> English, Spanish, or Japanese.</li>
             </ul>
             <div className="mt-3 border-t pt-3 text-[11px] leading-5 text-muted-foreground">
-              <strong className="text-foreground">Privacy:</strong> your source file is kept private and removed from TRST storage after Originality Reports accepts the submission.
+              <strong className="text-foreground">Privacy:</strong> your source file is stored privately.
             </div>
           </div>
 
@@ -1605,10 +1647,12 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
               {isPostpaid
                 ? selectedFiles.length > 1
                   ? `These ${selectedFiles.length} checks will add ${formatNaira((account.postpaid_rate_ngn ?? 0) * selectedFiles.length)} to your Postpaid balance if all documents are accepted.`
-                  : `This check will add ${formatNaira(account.postpaid_rate_ngn ?? 0)} to your Postpaid balance after Originality Reports accepts the document.`
+                  : `This check will add ${formatNaira(account.postpaid_rate_ngn ?? 0)} to your Postpaid balance after the provider accepts the document.`
                 : selectedFiles.length > 1
                   ? `These checks will use ${selectedFiles.length} credits, one per accepted document.`
-                  : "This check will use 1 credit after Originality Reports accepts the document."}
+                  : usesTurnsDetect
+                    ? "This check will use 1 credit after TurnsDetect accepts the document."
+                    : "This check will use 1 credit after Originality Reports accepts the document."}
             </strong>
             <div className="mt-1 text-xs text-muted-foreground">
               {isPostpaid ? (
@@ -1636,6 +1680,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
             onClick={() => void runCheck()}
             disabled={
               submitting ||
+              !uploadSettingsReady ||
               !selectedFile ||
               !foundationReady ||
               cannotSubmitForBilling ||

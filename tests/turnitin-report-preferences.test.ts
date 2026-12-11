@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
+import { deepStrictEqual } from "node:assert";
+import { submitTurnsDetectDocument } from "../src/lib/turnsdetect-jobs.server";
+import { encryptTurnsDetectSession } from "../src/lib/turnsdetect-token-session.server";
 import {
   DEFAULT_TURNITIN_REPORT_PREFERENCES as defaults,
+  DEFAULT_TURNSDETECT_UPLOAD_SETTINGS as turnsDetectDefaults,
   turnitinReportPreferencesSchema,
   reportDownloadFilename,
   prefsToRow,
@@ -43,7 +47,7 @@ const migration=readFileSync("supabase/migrations/20261009145000_turnitin_report
 const newDefaultMigration=readFileSync("supabase/migrations/20261009151000_turnitin_similarity_prefix_uppercase.sql","utf8");
 check(ws.includes("<TurnitinReportSettingsButton") && ws.includes('placeholder="Search document name"'),
   "report settings appear in History toolbar");
-check(ws.includes('enabled: isAuthenticated && (view === "submit" || view === "all")') &&
+check(ws.includes('enabled: canConfigureUpload && provider === "originality_report"') &&
   ws.includes("setExcludeBibliography(p.excludeBibliography)") &&
   ws.includes("setReportView(p.reportView)"),"saved exclusions and report view are loaded for new uploads");
 check(ui.includes("Compare submissions with") && ui.includes("Exclude from Similarity Report") &&
@@ -64,5 +68,52 @@ check(migration.includes("ENABLE ROW LEVEL SECURITY") && migration.includes("FOR
 check(newDefaultMigration.includes("ALTER COLUMN similarity_report_prefix SET DEFAULT 'SI_'") &&
   !newDefaultMigration.includes("UPDATE public.turnitin_report_preferences"),
   "database default is SI_ without overwriting customers' saved naming preferences");
+check(ws.includes('provider === "turnsdetect" ? DEFAULT_TURNSDETECT_UPLOAD_SETTINGS') &&
+  ws.includes('expectedProvider: provider'), "upload applies the active provider's settings");
+check(turnsDetectDefaults.reportView === "sources" &&
+  turnsDetectDefaults.excludeBibliography && turnsDetectDefaults.excludeQuotes &&
+  !turnsDetectDefaults.excludeCitations && !turnsDetectDefaults.excludeSmallMatches,
+  "TurnsDetect starts in Turnitin Originality view with bibliography and quotes excluded");
+
+const originalFetch = globalThis.fetch;
+const originalKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+try {
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "local-test-key";
+  const encryptedPayload = encryptTurnsDetectSession("test-session-value");
+  const admin = {
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({ data: { encrypted_payload: encryptedPayload } }),
+        }),
+      }),
+    }),
+  };
+  for (const [reportView, exclude] of [["sources", true], ["match_groups", false]] as const) {
+    globalThis.fetch = Object.assign(async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const body = init?.body as FormData;
+      deepStrictEqual(String(url), "https://turnsdetect.com/jobs");
+      deepStrictEqual(init?.method, "POST");
+      deepStrictEqual(body.get("report_type"), "turnitin_ai_plag");
+      deepStrictEqual(body.get("report_view"), reportView === "sources" ? "originality" : "class_view");
+      deepStrictEqual(body.get("similarity_version"), reportView === "sources" ? null : "new");
+      deepStrictEqual(body.get("exclude_bibliography"), String(exclude));
+      deepStrictEqual(body.get("exclude_quotes"), String(exclude));
+      return Response.json({ id: "VT-0123456789ABCDEF" });
+    }, { preconnect: originalFetch.preconnect });
+    const result = await submitTurnsDetectDocument(admin, {
+      ...turnsDetectDefaults, reportView, excludeBibliography: exclude, excludeQuotes: exclude,
+      filename: "test.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      bytes: new Uint8Array([1]), uploadToken: "test", reportFormat: null, reportTitle: "Test",
+      authorFirstName: null, authorLastName: null, folderId: null,
+    });
+    check(result.submissionId === "VT-0123456789ABCDEF", `TurnsDetect sends ${reportView} settings with Turnitin AI + Similarity`);
+  }
+} finally {
+  globalThis.fetch = originalFetch;
+  if (originalKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  else process.env.SUPABASE_SERVICE_ROLE_KEY = originalKey;
+}
+
 console.log(`turnitin-report-preferences: ${passed} passed, ${failed} failed`);
 if(failed)process.exit(1);

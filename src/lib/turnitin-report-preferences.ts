@@ -40,6 +40,16 @@ export const DEFAULT_TURNITIN_REPORT_PREFERENCES: TurnitinReportPreferences = {
   similarityReportPrefix: "SI_",
 };
 
+export const DEFAULT_TURNSDETECT_UPLOAD_SETTINGS = {
+  excludeBibliography: true,
+  excludeQuotes: true,
+  excludeCitations: false,
+  excludeSmallMatches: false,
+  smallMatchMode: "words",
+  smallMatchThreshold: 8,
+  reportView: "sources",
+} as const;
+
 export function prefsFromRow(row: Record<string, unknown> | null | undefined): TurnitinReportPreferences {
   if (!row) return { ...DEFAULT_TURNITIN_REPORT_PREFERENCES };
   return turnitinReportPreferencesSchema.parse({

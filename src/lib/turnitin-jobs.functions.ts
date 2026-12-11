@@ -14,6 +14,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createServerFn } from "@tanstack/react-start";
 import { ORIGINALITY_ASTERISK_PERCENT } from "@/lib/turnitin-ai-score";
+import { DEFAULT_TURNSDETECT_UPLOAD_SETTINGS } from "@/lib/turnitin-report-preferences";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import {
@@ -39,8 +40,8 @@ const ACCEPTED_MIME = new Map([
 
 const optionsSchema = z
   .object({
-    excludeBibliography: z.boolean().default(false),
-    excludeQuotes: z.boolean().default(false),
+    excludeBibliography: z.boolean().optional(),
+    excludeQuotes: z.boolean().optional(),
     excludeCitations: z.boolean().default(false),
     excludeSmallMatches: z.boolean().default(false),
     smallMatchMode: z.enum(["words", "percent"]).default("words"),
@@ -65,7 +66,10 @@ const optionsSchema = z
     }
   });
 
+const uploadProviderSchema = z.enum(["originality_report", "turnsdetect"]);
+
 const intentInput = z.object({
+  expectedProvider: uploadProviderSchema.optional(),
   filename: z.string().trim().min(1).max(255),
   mimeType: z.string().trim().min(1).max(150),
   sizeBytes: z.number().int().min(1).max(MAX_FILE_BYTES),
@@ -172,6 +176,17 @@ async function markExplicitPreAcceptanceFailure(
   }
 }
 
+async function getActiveTurnitinUploadProvider(admin: Awaited<ReturnType<typeof adminClient>>) {
+  const { data, error } = await admin.from("turnitin_routing_settings")
+    .select("provider").eq("id", "primary").single();
+  if (error) throw new Error("Turnitin routing is temporarily unavailable.");
+  return uploadProviderSchema.parse(data.provider);
+}
+
+export const getMyTurnitinUploadProvider = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async () => getActiveTurnitinUploadProvider(await adminClient()));
+
 export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) => intentInput.parse(input))
@@ -186,10 +201,11 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
 
     // Fail before reserving a prepaid credit or opening a Postpaid job when the provider session is stale
     // or the prepaid master account has no upstream slots.
-    const { data: routing, error: routingError } = await admin.from("turnitin_routing_settings")
-      .select("provider").eq("id", "primary").single();
-    if (routingError) throw new Error("Turnitin routing is temporarily unavailable.");
-    const useTurnsDetect = routing.provider === "turnsdetect";
+    const provider = await getActiveTurnitinUploadProvider(admin);
+    if (data.expectedProvider && data.expectedProvider !== provider) {
+      throw new Error("The report provider changed. Review the updated report settings before submitting again.");
+    }
+    const useTurnsDetect = provider === "turnsdetect";
     if (useTurnsDetect && !turnsDetectReadyForCustomerChecks()) {
       throw new Error("TurnsDetect routing is paused. Contact Admin to switch the provider.");
     }
@@ -221,9 +237,9 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
       source_storage_path: sourcePath,
       status: "uploading",
       upstream_upload_token: uploadToken,
-      upstream_provider: useTurnsDetect ? "turnsdetect" : "originality_report",
-      exclude_bibliography: data.options.excludeBibliography,
-      exclude_quotes: data.options.excludeQuotes,
+      upstream_provider: provider,
+      exclude_bibliography: data.options.excludeBibliography ?? (useTurnsDetect && DEFAULT_TURNSDETECT_UPLOAD_SETTINGS.excludeBibliography),
+      exclude_quotes: data.options.excludeQuotes ?? (useTurnsDetect && DEFAULT_TURNSDETECT_UPLOAD_SETTINGS.excludeQuotes),
       exclude_citations: data.options.excludeCitations,
       exclude_small_matches: data.options.excludeSmallMatches,
       small_match_mode: data.options.smallMatchMode,
