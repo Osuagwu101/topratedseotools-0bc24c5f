@@ -48,7 +48,7 @@ export function adaptClient(source){
   if(!${STORE})throw Error('QuillBot UI did not initialize');
   let state;
   try{const r=await fetch('/__qbtest/__trst/auth-state',{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error('Assigned QuillBot session unavailable');state=await r.json();if(!state.authenticated||!state.premium)throw Error('Assigned Premium session unavailable');}
-  catch(error){window.__trstQbAuthReady=false;this.authenticated=false;this.premium=false;this.user=null;this.idToken=null;${DISPATCH}(${ACTION}({isAuthenticated:false,premium:false,syncedWithDb:true}));throw error;}
+  catch(error){if(!window.__trstQbSyncedOnce){window.__trstQbAuthReady=false;this.authenticated=false;this.premium=false;this.user=null;this.idToken=null;${DISPATCH}(${ACTION}({isAuthenticated:false,premium:false,syncedWithDb:true}));}throw error;}
   const changed=this.authenticated!==state.authenticated||this.premium!==state.premium||this.uid!==state.uid;
   const user={uid:state.uid,email:state.email,displayName:state.name,emailVerified:true,premium:state.premium,acceptedPremiumModesTnc:state.accepted_premium_modes_tnc,providerData:[],metadata:{},getIdToken:async()=>state.client_token};
   this.auth={currentUser:user};this.user=user;this.uid=user.uid;this.authenticated=state.authenticated;this.premium=state.premium;this.idToken=state.client_token;this.userType='account';this.sessionsExceeded=false;this.sessExT=Date.parse(state.session_expires_at);
@@ -56,7 +56,7 @@ export function adaptClient(source){
   document.cookie='premium='+String(state.premium)+'; Path=/; Secure; SameSite=Lax';
   document.cookie='useridtoken='+state.client_token+'; Path=/; Secure; SameSite=Lax';
   document.cookie='acceptedPremiumModesTnc='+String(state.accepted_premium_modes_tnc)+'; Path=/; Secure; SameSite=Lax';
-  window.__trstQbAuthReady=true;window.__trstQbWriter={name:state.name,email:state.email};
+  window.__trstQbAuthReady=true;window.__trstQbSyncedOnce=true;window.__trstQbWriter={name:state.name,email:state.email};
   const payload={uid:user.uid,email:user.email,fullName:state.name,isAuthenticated:state.authenticated,premium:state.premium,syncedWithDb:true,userType:'account',emailVerified:true,sessionsExceeded:false,acceptedPremiumModesTnc:state.accepted_premium_modes_tnc};
   if(changed)${DISPATCH}(${ACTION}(payload));
   this.updateGlobalsCharLimit();if(changed)this.update();
