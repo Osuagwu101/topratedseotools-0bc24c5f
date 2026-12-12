@@ -50,7 +50,12 @@ import { getMyTurnitinPostpaidInvoiceOverview } from "@/lib/turnitin-postpaid-in
 import { downloadTopRatedInvoice } from "@/lib/turnitin-postpaid-invoice-pdf";
 import { getActiveGatewayInfo } from "@/lib/active-gateway.functions";
 import { getMyTurnitinSimilarityAccount } from "@/lib/turnitin-similarity.functions";
-import { isTurnsDetectSimilarityOnly, type TurnitinCheckType } from "@/lib/turnitin-check-type";
+import {
+  isTurnsDetectSimilarityOnly,
+  TURNSDETECT_SIMILARITY_VERSIONS,
+  type TurnitinCheckType,
+  type TurnsDetectSimilarityVersion,
+} from "@/lib/turnitin-check-type";
 import { shouldShowOriginalityAsteriskPercent } from "@/lib/turnitin-ai-score";
 import { TurnitinReportSettingsButton } from "@/components/turnitin/TurnitinReportSettingsButton";
 import { getMyTurnitinReportPreferences } from "@/lib/turnitin-report-preferences.functions";
@@ -170,6 +175,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   const [wordCount, setWordCount] = useState<{ status: "idle" | "counting" | "done" | "unavailable"; words: number | null }>({ status: "idle", words: null });
   const wordCountPromise = useRef<Promise<Map<File, number | null>> | null>(null);
   const [checkType, setCheckType] = useState<TurnitinCheckType>("ai_similarity");
+  const [similarityVersion, setSimilarityVersion] = useState<TurnsDetectSimilarityVersion>("new");
   const [overLimitConfirmOpen, setOverLimitConfirmOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -808,6 +814,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
               authorFirstName: authorFirstName.trim() || null,
               authorLastName: authorLastName.trim() || null,
               reportFormat: null,
+              similarityVersion: similarityOnlySelected ? similarityVersion : undefined,
             },
           },
         });
@@ -1436,6 +1443,27 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
                 Similarity Only balance: <strong>{similarityCredits} {similarityCredits === 1 ? "credit" : "credits"}</strong>.
                 Choose Similarity Only for files over 30,000 words.
               </p>
+            </fieldset>
+          )}
+
+          {similarityOnlySelected && (
+            <fieldset disabled={submitting} className="mt-4">
+              <legend className="text-sm font-semibold">Similarity report version</legend>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                {TURNSDETECT_SIMILARITY_VERSIONS.map((version) => (
+                  <label key={version} className="flex cursor-pointer items-center gap-2 rounded-xl border p-3 text-sm has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+                    <input
+                      type="radio"
+                      name="turnitin-similarity-version"
+                      value={version}
+                      checked={version === similarityVersion}
+                      onChange={() => setSimilarityVersion(version)}
+                      className="accent-primary"
+                    />
+                    {version === "classic" ? "Classic version" : "New version"}
+                  </label>
+                ))}
+              </div>
             </fieldset>
           )}
 
