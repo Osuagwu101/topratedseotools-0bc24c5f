@@ -6,13 +6,15 @@ import ts from 'typescript';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
+import { isTurnsDetectSimilarityOnly, resolveTurnsDetectSimilarityOnly } from '../src/lib/turnitin-check-type.ts';
+import { DEFAULT_TURNSDETECT_UPLOAD_SETTINGS } from '../src/lib/turnitin-report-preferences.ts';
 import { TurnitinDownloadSlots, MAX_TURNITIN_BATCH_FILES } from '../src/lib/turnitin-transfers.ts';
 
 const require = createRequire(import.meta.url);
 const source = readFileSync(new URL('../src/components/turnitin/TurnitinWorkspace.tsx', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 
-async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 'submit', jobs = [], billingMode = 'prepaid', policy } = {}) {
+async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 'submit', jobs = [], billingMode = 'prepaid', policy, provider = 'originality_report' } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://topratedseotools.com/turnitin/submit' });
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
@@ -20,7 +22,7 @@ async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 
   const intents = [], uploads = [], submissions = [], cancellations = [], downloads = [];
   const workspace = { foundationReady: true, account: { billing_mode: billingMode }, summary: { available_credits: credits, reserved_credits: 0 }, jobs: [], postpaid: { outstanding_ngn: 0 } };
   const queryClient = { invalidateQueries: async () => {} };
-  const query = ({ queryKey }) => ({ data: queryKey[0] === 'turnitin-workspace' ? (queryKey[1] === 'history' ? { jobs, count: jobs.length } : workspace) : queryKey[0] === 'turnitin-postpaid-invoices' ? { policy } : undefined, isPending: false });
+  const query = ({ queryKey }) => ({ data: queryKey[0] === 'turnitin-workspace' ? (queryKey[1] === 'history' ? { jobs, count: jobs.length } : workspace) : queryKey[0] === 'turnitin-postpaid-invoices' ? { policy } : queryKey[0] === 'turnitin-upload-provider' ? provider : queryKey[0] === 'turnitin-report-preferences' ? DEFAULT_TURNSDETECT_UPLOAD_SETTINGS : undefined, isPending: false });
   const pass = ({ children }) => React.createElement(React.Fragment, null, children);
   const ui = new Proxy({}, { get: (_, name) => name.includes('Content') ? (() => null) : pass });
   const modules = {
@@ -28,6 +30,8 @@ async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 
     '@tanstack/react-query': { useQuery: query, useQueryClient: () => queryClient },
     '@tanstack/react-router': { Link: pass },
     'lucide-react': new Proxy({}, { get: (_, name) => props => React.createElement('i', { 'data-icon': name, className: props.className }) }),
+    '@/lib/turnitin-check-type': { isTurnsDetectSimilarityOnly },
+    '@/lib/turnitin-report-preferences': { DEFAULT_TURNSDETECT_UPLOAD_SETTINGS },
     '@/lib/turnitin-ai-score': { shouldShowOriginalityAsteriskPercent: () => false },
     '@/lib/turnitin-transfers': { TurnitinDownloadSlots, MAX_TURNITIN_BATCH_FILES },
     '@/components/ui/dropdown-menu': ui,
@@ -171,5 +175,51 @@ test('postpaid payment restrictions still block batch selection without creating
     assert.equal(document.querySelector('input[type=file]'), null);
     assert.equal(ui.run(), undefined);
     assert.equal(ui.intents.length, 0);
+  } finally { await ui.close(); }
+});
+
+test('TurnsDetect lets customers select Similarity Only before uploading a batch', async () => {
+  const ui = await mount({ provider: 'turnsdetect', words: file => file.name === 'file-0.pdf' ? null : 57_000 });
+  try {
+    assert(document.querySelector('input[value="ai_similarity"]').checked);
+    await act(async () => document.querySelector('input[value="similarity_only"]').click());
+    await ui.select(files(2));
+    assert.doesNotMatch(document.body.textContent, /Enter word count/);
+    await act(async () => ui.run().click());
+    assert.equal(ui.intents.length, 2);
+    assert.deepEqual(ui.intents.map(intent => intent.checkType), ['similarity_only', 'similarity_only']);
+    assert.equal(ui.intents[1].wordCount, 57_000);
+  } finally { await ui.close(); }
+});
+
+test('Similarity Only routes explicitly or for a confirmed long TurnsDetect file', () => {
+  assert.equal(resolveTurnsDetectSimilarityOnly(true, 'similarity_only', false, false), true);
+  assert.equal(resolveTurnsDetectSimilarityOnly(true, 'ai_similarity', false, true), false);
+  assert.equal(resolveTurnsDetectSimilarityOnly(true, 'ai_similarity', true, true), true);
+  assert.throws(() => resolveTurnsDetectSimilarityOnly(true, 'ai_similarity', true, false), /Confirm/);
+  assert.throws(() => resolveTurnsDetectSimilarityOnly(false, 'similarity_only', false, false), /current report provider/);
+  assert.equal(resolveTurnsDetectSimilarityOnly(false, 'ai_similarity', true, true), false);
+});
+
+test('Similarity Only history shows the score and downloads the stored similarity PDF', async () => {
+  const similarityJob = {
+    ...job(0),
+    upstream_provider: 'turnsdetect',
+    report_format: 'turnitin_similarity',
+    upstream_submission_id: 'VT-0123456789ABCDEF',
+    similarity_percentage: 12,
+    reports: job(0).reports.filter(report => report.report_type === 'similarity'),
+  };
+  const ui = await mount({ view: 'history', jobs: [similarityJob] });
+  try {
+    assert.match(document.body.textContent, /12%/);
+    assert.doesNotMatch(document.body.textContent, /View report|Download AI report/);
+    const report = [...document.querySelectorAll('button')].find(
+      button => button.textContent === 'Download similarity report',
+    );
+    assert(report);
+    await act(async () => report.click());
+    assert.equal(ui.downloads[0].id, 'similarity-0');
+    await act(async () => ui.downloads[0].resolve({ url: 'report', filename: 'SI_file-0.pdf' }));
   } finally { await ui.close(); }
 });

@@ -14,6 +14,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createServerFn } from "@tanstack/react-start";
 import { ORIGINALITY_ASTERISK_PERCENT } from "@/lib/turnitin-ai-score";
+import {
+  isTurnsDetectSimilarityOnly,
+  resolveTurnsDetectSimilarityOnly,
+  TURNSDETECT_SIMILARITY_FORMAT,
+} from "@/lib/turnitin-check-type";
 import { MAX_WORDS_FOR_AI, MAX_WORDS_PER_FILE } from "@/lib/turnitin-word-count";
 import { DEFAULT_TURNSDETECT_UPLOAD_SETTINGS } from "@/lib/turnitin-report-preferences";
 import { z } from "zod";
@@ -71,6 +76,7 @@ const uploadProviderSchema = z.enum(["originality_report", "turnsdetect"]);
 
 const intentInput = z.object({
   expectedProvider: uploadProviderSchema.optional(),
+  checkType: z.enum(["ai_similarity", "similarity_only"]).default("ai_similarity"),
   wordCount: z.number().int().nonnegative().nullable().optional(),
   acknowledgedAiLimit: z.boolean().optional(),
   filename: z.string().trim().min(1).max(255),
@@ -215,23 +221,25 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
     if (useTurnsDetect && data.options.excludeSmallMatches && data.options.smallMatchMode === "percent") {
       throw new Error("TurnsDetect supports small-match exclusions by word count. Select Words to continue.");
     }
-    if (useTurnsDetect && !data.wordCount) {
+    if (useTurnsDetect && data.checkType !== "similarity_only" && !data.wordCount) {
       throw new Error("Refresh the upload form and provide the document word count before submitting.");
     }
     const overAiLimit = (data.wordCount ?? 0) > MAX_WORDS_FOR_AI;
     if (!useTurnsDetect && (data.wordCount ?? 0) > MAX_WORDS_PER_FILE) {
       throw new Error("Please split the document into parts of 50,000 words or fewer.");
     }
-    const similarityOnly = useTurnsDetect && overAiLimit;
-    if (similarityOnly && !data.acknowledgedAiLimit) {
-      throw new Error("Confirm the AI detection word limit before continuing.");
-    }
+    const similarityOnly = resolveTurnsDetectSimilarityOnly(
+      useTurnsDetect,
+      data.checkType,
+      overAiLimit,
+      data.acknowledgedAiLimit === true,
+    );
     const balances = useTurnsDetect ? await checkTurnsDetectBalance(admin) : null;
     const availableSlots = balances
       ? similarityOnly ? balances.similarityCredits : balances.aiPlagCredits
       : (await testStoredOriginalitySession(admin)).availableSlots;
-    if (similarityOnly && availableSlots == null) {
-      throw new Error("Turnitin checks are temporarily unavailable for this document.");
+    if (similarityOnly && (availableSlots == null || availableSlots <= 0)) {
+      throw new Error("Similarity Only checks are temporarily unavailable. No credit was charged.");
     }
     if (availableSlots != null && availableSlots <= 0) {
       throw new Error(
@@ -266,7 +274,7 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
         : null,
       report_view: data.options.reportView,
       report_format: useTurnsDetect
-        ? similarityOnly ? "turnitin_similarity" : null
+        ? similarityOnly ? TURNSDETECT_SIMILARITY_FORMAT : null
         : data.options.reportFormat ?? null,
       report_title: data.options.reportTitle?.trim() || originalFilename,
       author_first_name: data.options.authorFirstName?.trim() || null,
@@ -731,10 +739,10 @@ async function syncOneJob(admin: any, userId: string, job: any) {
       return;
     }
 
-    const aiUnavailableReason =
+    const similarityOnly = isTurnsDetectSimilarityOnly(job);
+    const aiUnavailableReason = similarityOnly ? null :
       upstream.aiUnavailableReason ||
-      ((useTurnsDetect && job.report_format === "turnitin_similarity") ||
-        (upstream.wordCount != null && upstream.wordCount > MAX_WORDS_FOR_AI)
+      (upstream.wordCount != null && upstream.wordCount > MAX_WORDS_FOR_AI
         ? "AI writing detection is unavailable for documents over 30,000 words."
         : upstream.wordCount != null && upstream.wordCount < 300
           ? "AI writing detection requires at least 300 words of prose."
@@ -744,7 +752,7 @@ async function syncOneJob(admin: any, userId: string, job: any) {
     // unavailable/failed AI report. The existing text field preserves the
     // marker without altering the numeric AI score or database schema.
     const aiDisplayReason =
-      !aiUnavailableReason && upstream.aiScoreIsAsterisk
+      !similarityOnly && !aiUnavailableReason && upstream.aiScoreIsAsterisk
         ? ORIGINALITY_ASTERISK_PERCENT
         : aiUnavailableReason;
 
@@ -783,7 +791,7 @@ async function syncOneJob(admin: any, userId: string, job: any) {
           status: "failed",
           upstream_status: upstream.status,
           similarity_percentage: upstream.similarityPercentage,
-          ai_percentage: upstream.aiPercentage,
+          ai_percentage: similarityOnly ? null : upstream.aiPercentage,
           ai_unavailable_reason: aiDisplayReason,
           word_count: upstream.wordCount,
           failed_at: now,
@@ -827,7 +835,9 @@ async function syncOneJob(admin: any, userId: string, job: any) {
       );
     }
 
-    if (aiUnavailableReason) {
+    if (similarityOnly) {
+      aiStored = true;
+    } else if (aiUnavailableReason) {
       const { error: aiUnavailableError } = await admin
         .from("turnitin_reports")
         .upsert(
@@ -872,7 +882,7 @@ async function syncOneJob(admin: any, userId: string, job: any) {
         status: localStatus,
         upstream_status: upstream.status,
         similarity_percentage: upstream.similarityPercentage,
-        ai_percentage: upstream.aiPercentage,
+        ai_percentage: similarityOnly ? null : upstream.aiPercentage,
         ai_unavailable_reason: aiDisplayReason,
         word_count: upstream.wordCount,
         completed_at: localStatus === "completed" ? now : null,

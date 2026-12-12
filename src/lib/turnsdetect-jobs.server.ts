@@ -1,3 +1,4 @@
+import { TURNSDETECT_SIMILARITY_FORMAT } from "@/lib/turnitin-check-type";
 import type { OriginalitySubmission, OriginalityUploadOptions } from "@/lib/turnitin-originality.server";
 import { decryptTurnsDetectSession, turnsDetectAuthHeaders, verifyTurnsDetectSession } from "@/lib/turnsdetect-token-session.server";
 
@@ -51,13 +52,13 @@ function jobPath(id: string) {
 export async function submitTurnsDetectDocument(admin: any, options: OriginalityUploadOptions) {
   const token = await loadToken(admin);
   const reportView = options.reportView === "match_groups" ? "class_view" : "originality";
-  const similarityOnly = options.reportFormat === "turnitin_similarity";
+  const similarityOnly = options.reportFormat === TURNSDETECT_SIMILARITY_FORMAT;
   const { status, id: submissionId } = await uploadInTurnsDetectBrowser(token, {
     filename: options.filename,
     mimeType: options.mimeType,
     bytes: options.bytes,
     fields: {
-      report_type: similarityOnly ? "turnitin_similarity" : "turnitin_ai_plag",
+      report_type: similarityOnly ? TURNSDETECT_SIMILARITY_FORMAT : "turnitin_ai_plag",
       ...(!similarityOnly ? { report_view: reportView } : {}),
       ...(similarityOnly || reportView === "class_view" ? { similarity_version: "new" } : {}),
       title: options.reportTitle,

@@ -41,6 +41,8 @@ export interface TurnitinJobRow {
   display_name: string | null;
   status: TurnitinJobStatus;
   upstream_status: string | null;
+  upstream_provider: string | null;
+  report_format: string | null;
   similarity_percentage: number | null;
   ai_percentage: number | null;
   ai_unavailable_reason: string | null;
@@ -87,7 +89,7 @@ function missingFoundation(error: unknown): boolean {
   );
 }
 
-const HISTORY_JOB_FIELDS = "id, original_filename, source_storage_path, display_name, status, upstream_status, similarity_percentage, ai_percentage, ai_unavailable_reason, submitted_at, accepted_at, completed_at, failed_at, failure_code, failure_message, credit_state, billing_mode, upstream_submission_id, upstream_last_error, word_count, created_at";
+const HISTORY_JOB_FIELDS = "id, original_filename, source_storage_path, display_name, status, upstream_status, upstream_provider, report_format, similarity_percentage, ai_percentage, ai_unavailable_reason, submitted_at, accepted_at, completed_at, failed_at, failure_code, failure_message, credit_state, billing_mode, upstream_submission_id, upstream_last_error, word_count, created_at";
 const HISTORY_REPORT_FIELDS = "id, job_id, report_type, status, score, storage_bucket, storage_path, unavailable_reason, available_at";
 const ACTIVE_HISTORY_STATUSES = ["draft", "uploading", "queued", "processing"];
 
