@@ -289,12 +289,9 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   const cannotSubmitForBilling = billingUnverified || billingPaymentRequired || billingPendingCapacity;
 
   const overFileWordLimit = !usesTurnsDetect && wordCount.status === "done" && (wordCount.words ?? 0) > MAX_WORDS_PER_FILE;
-  const overTurnsDetectAiLimit = usesTurnsDetect && !similarityOnlySelected && selectedFiles.some(
-    (file) => (fileWords.get(file) || manualFileWords.get(file) || 0) > MAX_WORDS_FOR_AI,
-  );
   const uploadCredits = similarityOnlySelected ? similarityCredits : workspace.data?.summary.available_credits ?? 0;
   const canSubmitNow = uploadSettingsReady && !!selectedFile && !overFileWordLimit &&
-    !overTurnsDetectAiLimit && !similaritySelectionUnavailable && !!workspace.data?.foundationReady &&
+    !similaritySelectionUnavailable && !!workspace.data?.foundationReady &&
     (isPostpaidForBilling || uploadCredits >= selectedFiles.length) && !cannotSubmitForBilling && !submitting;
   useEffect(() => {
     onSubmitStateChange?.(canSubmitNow, submitting, billingPaymentRequired);
@@ -773,13 +770,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
       );
       return;
     }
-    if (usesTurnsDetect && !similarityOnlySelected && largest > MAX_WORDS_FOR_AI) {
-      setSubmitError(canSelectSimilarity
-        ? "Select Similarity Only for documents over 30,000 words."
-        : "AI + Similarity accepts up to 30,000 words per file. Please split this document.");
-      return;
-    }
-    if (!usesTurnsDetect && !confirmedOverLimit && largest > MAX_WORDS_FOR_AI) {
+    if (!similarityOnlySelected && !confirmedOverLimit && largest > MAX_WORDS_FOR_AI) {
       setOverLimitConfirmOpen(true);
       return;
     }
@@ -801,6 +792,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
             expectedProvider: provider,
             checkType: similarityOnlySelected ? "similarity_only" : "ai_similarity",
             wordCount: getWordCount(selectedFile),
+            confirmedOverLimit,
             filename: selectedFile.name,
             mimeType: mimeForFile(selectedFile),
             sizeBytes: selectedFile.size,
@@ -1576,13 +1568,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               Over 50,000 words: Turnitin cannot check files this long. Please split the document into parts of 50,000 words or fewer.
             </p>
-          ) : overTurnsDetectAiLimit ? (
-            <p role="alert" className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs leading-5 text-amber-700">
-              {canSelectSimilarity
-                ? "Select Similarity Only for files over 30,000 words. This uses your separate Similarity Only balance."
-                : "AI + Similarity accepts up to 30,000 words per file. Please split the document."}
-            </p>
-          ) : !usesTurnsDetect && selectedFiles.some(
+          ) : !similarityOnlySelected && selectedFiles.some(
             (file) => (fileWords.get(file) || manualFileWords.get(file) || 0) > MAX_WORDS_FOR_AI,
           ) ? (
             <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs leading-5 text-amber-700">
@@ -1850,7 +1836,6 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
               !foundationReady ||
               cannotSubmitForBilling ||
               overFileWordLimit ||
-              overTurnsDetectAiLimit ||
               similaritySelectionUnavailable ||
               (!isPostpaidForBilling && uploadCredits < selectedFiles.length)
             }
@@ -1869,6 +1854,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
                 <AlertDialogTitle>No AI report for this document</AlertDialogTitle>
                 <AlertDialogDescription>
                   Documents over 30,000 words will receive a similarity report only.
+                  A completed similarity report counts as a successful check.
                   Each accepted document still uses one check at the normal price
                   {isPostpaid ? " on your Postpaid account" : " (1 credit)"}.
                 </AlertDialogDescription>
