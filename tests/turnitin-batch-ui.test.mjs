@@ -14,7 +14,7 @@ const require = createRequire(import.meta.url);
 const source = readFileSync(new URL('../src/components/turnitin/TurnitinWorkspace.tsx', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 
-async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 'submit', jobs = [], billingMode = 'prepaid', policy, provider = 'originality_report' } = {}) {
+async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 'submit', jobs = [], billingMode = 'prepaid', policy, provider = 'originality_report', similarityAccount } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://topratedseotools.com/turnitin/submit' });
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
@@ -22,7 +22,7 @@ async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 
   const intents = [], uploads = [], submissions = [], cancellations = [], downloads = [];
   const workspace = { foundationReady: true, account: { billing_mode: billingMode }, summary: { available_credits: credits, reserved_credits: 0 }, jobs: [], postpaid: { outstanding_ngn: 0 } };
   const queryClient = { invalidateQueries: async () => {} };
-  const query = ({ queryKey }) => ({ data: queryKey[0] === 'turnitin-workspace' ? (queryKey[1] === 'history' ? { jobs, count: jobs.length } : workspace) : queryKey[0] === 'turnitin-postpaid-invoices' ? { policy } : queryKey[0] === 'turnitin-upload-provider' ? provider : queryKey[0] === 'turnitin-report-preferences' ? DEFAULT_TURNSDETECT_UPLOAD_SETTINGS : undefined, isPending: false });
+  const query = ({ queryKey }) => ({ data: queryKey[0] === 'turnitin-workspace' ? (queryKey[1] === 'history' ? { jobs, count: jobs.length } : workspace) : queryKey[0] === 'turnitin-postpaid-invoices' ? { policy } : queryKey[0] === 'turnitin-upload-provider' ? provider : queryKey[0] === 'turnitin-similarity-account' ? similarityAccount : queryKey[0] === 'turnitin-report-preferences' ? DEFAULT_TURNSDETECT_UPLOAD_SETTINGS : undefined, isPending: false });
   const pass = ({ children }) => React.createElement(React.Fragment, null, children);
   const ui = new Proxy({}, { get: (_, name) => name.includes('Content') ? (() => null) : pass });
   const modules = {
@@ -179,7 +179,7 @@ test('postpaid payment restrictions still block batch selection without creating
 });
 
 test('TurnsDetect lets customers select Similarity Only before uploading a batch', async () => {
-  const ui = await mount({ provider: 'turnsdetect', words: file => file.name === 'file-0.pdf' ? null : 57_000 });
+  const ui = await mount({ provider: 'turnsdetect', credits: 0, similarityAccount: { enabled: true, availableCredits: 2 }, words: file => file.name === 'file-0.pdf' ? null : 57_000 });
   try {
     assert(document.querySelector('input[value="ai_similarity"]').checked);
     await act(async () => document.querySelector('input[value="similarity_only"]').click());
@@ -192,11 +192,12 @@ test('TurnsDetect lets customers select Similarity Only before uploading a batch
   } finally { await ui.close(); }
 });
 
-test('Similarity Only routes explicitly or for a confirmed long TurnsDetect file', () => {
-  assert.equal(resolveTurnsDetectSimilarityOnly(true, 'similarity_only', false, false), true);
+test('Similarity Only requires an enabled account and explicit selection', () => {
+  assert.equal(resolveTurnsDetectSimilarityOnly(true, 'similarity_only', true, true), true);
   assert.equal(resolveTurnsDetectSimilarityOnly(true, 'ai_similarity', false, true), false);
-  assert.equal(resolveTurnsDetectSimilarityOnly(true, 'ai_similarity', true, true), true);
-  assert.throws(() => resolveTurnsDetectSimilarityOnly(true, 'ai_similarity', true, false), /Confirm/);
+  assert.throws(() => resolveTurnsDetectSimilarityOnly(true, 'ai_similarity', true, true), /Select Similarity Only/);
+  assert.throws(() => resolveTurnsDetectSimilarityOnly(true, 'ai_similarity', true, false), /split/);
+  assert.throws(() => resolveTurnsDetectSimilarityOnly(true, 'similarity_only', false, false), /not enabled/);
   assert.throws(() => resolveTurnsDetectSimilarityOnly(false, 'similarity_only', false, false), /current report provider/);
   assert.equal(resolveTurnsDetectSimilarityOnly(false, 'ai_similarity', true, true), false);
 });
@@ -221,5 +222,26 @@ test('Similarity Only history shows the score and downloads the stored similarit
     await act(async () => report.click());
     assert.equal(ui.downloads[0].id, 'similarity-0');
     await act(async () => ui.downloads[0].resolve({ url: 'report', filename: 'SI_file-0.pdf' }));
+  } finally { await ui.close(); }
+});
+
+test('TurnsDetect hides Similarity Only by default and does not submit long files as AI checks', async () => {
+  const ui = await mount({ provider: 'turnsdetect', words: 57_000 });
+  try {
+    assert.equal(document.querySelector('input[value="similarity_only"]'), null);
+    await ui.select(files(1));
+    assert(ui.run().disabled);
+    assert.match(document.body.textContent, /Please split the document/);
+    assert.equal(ui.intents.length, 0);
+  } finally { await ui.close(); }
+});
+
+test('normal credits cannot pay for Similarity Only', async () => {
+  const ui = await mount({ provider: 'turnsdetect', credits: 3, similarityAccount: { enabled: true, availableCredits: 0 } });
+  try {
+    await act(async () => document.querySelector('input[value="similarity_only"]').click());
+    await ui.select(files(1));
+    assert(ui.run().disabled);
+    assert.equal(ui.intents.length, 0);
   } finally { await ui.close(); }
 });

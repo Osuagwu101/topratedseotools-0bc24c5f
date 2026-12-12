@@ -26,6 +26,10 @@ import {
   adminResetCustomerPassword,
   adminUpdateCustomerMeta,
 } from "@/lib/customer-admin.functions";
+import {
+  adminChangeTurnitinSimilarityAccount,
+  adminGetTurnitinSimilarityAccount,
+} from "@/lib/turnitin-similarity.functions";
 import { adminGetCustomerCommunicationHistory } from "@/lib/customer-communication.functions";
 import {
   adminGetStealthWriterControls,
@@ -176,6 +180,7 @@ function CustomerPage() {
             <TurnitinPostpaidCard key={userId} userId={userId} />
             <CustomerTurnitinHistory key={`history-${userId}`} userId={userId} />
             <TurnitinCreditsCard userId={userId} />
+            <TurnitinSimilarityCard key={userId} userId={userId} />
             <StealthWriterControlsCard userId={userId} />
             <ChatGptControlsCard userId={userId} />
             <ClaudeControlsCard userId={userId} />
@@ -929,6 +934,92 @@ function TurnitinPostpaidCard({ userId }: { userId: string }) {
                 </div>
               </div>
             </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function TurnitinSimilarityCard({ userId }: { userId: string }) {
+  const qc = useQueryClient();
+  const queryKey = ["admin-turnitin-similarity", userId];
+  const account = useQuery({
+    queryKey,
+    queryFn: () => adminGetTurnitinSimilarityAccount({ data: { userId } }),
+  });
+  const [quantity, setQuantity] = useState(1);
+  const [reason, setReason] = useState("");
+  const [operationId, setOperationId] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: (change: { action: "access"; enabled: boolean } |
+      { action: "grant"; quantity: number; reason: string; operationId: string }) =>
+      adminChangeTurnitinSimilarityAccount({ data: { userId, ...change } }),
+    onSuccess: async (_, change) => {
+      if (change.action === "grant") {
+        setQuantity(1);
+        setReason("");
+        setOperationId(null);
+      }
+      await qc.invalidateQueries({ queryKey });
+      toast.success(change.action === "grant" ? "Similarity Only credits added" : "Similarity Only access updated");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  return (
+    <div className="mt-6 rounded-2xl border bg-card p-4">
+      <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+        Turnitin Similarity Only
+      </h2>
+      {account.isPending ? (
+        <p className="mt-3 text-sm text-muted-foreground">Loading Similarity Only settings…</p>
+      ) : account.isError ? (
+        <Button className="mt-3" size="sm" variant="outline" onClick={() => void account.refetch()}>
+          Retry loading Similarity Only
+        </Button>
+      ) : (
+        <>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <span className="text-sm">
+              {account.data.enabled ? "Enabled for this customer" : "Hidden for this customer"}
+              {" · "}{account.data.availableCredits} available credits
+            </span>
+            <Button size="sm" variant="outline" disabled={save.isPending}
+              onClick={() => save.mutate({ action: "access", enabled: !account.data.enabled })}>
+              {account.data.enabled ? "Disable access" : "Enable access"}
+            </Button>
+          </div>
+          {account.data.enabled && (
+            <form className="mt-4 grid items-end gap-3 sm:grid-cols-[8rem_1fr_auto]"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (save.isPending) return;
+                const id = operationId ?? crypto.randomUUID();
+                setOperationId(id);
+                save.mutate({ action: "grant", quantity, reason: reason.trim(), operationId: id });
+              }}>
+              <div>
+                <Label htmlFor="similarity-credit-quantity">Credits to add</Label>
+                <Input id="similarity-credit-quantity" required type="number" min={1} max={10000}
+                  value={quantity || ""} disabled={save.isPending} onChange={(event) => {
+                    setOperationId(null);
+                    setQuantity(Number(event.target.value));
+                  }} />
+              </div>
+              <div>
+                <Label htmlFor="similarity-credit-reason">Reason for grant</Label>
+                <Input id="similarity-credit-reason" required minLength={3} maxLength={500}
+                  value={reason} disabled={save.isPending} onChange={(event) => {
+                    setOperationId(null);
+                    setReason(event.target.value);
+                  }} />
+              </div>
+              <Button size="sm" disabled={save.isPending || !Number.isInteger(quantity) ||
+                quantity < 1 || quantity > 10000 || reason.trim().length < 3}>
+                Add credits
+              </Button>
+            </form>
           )}
         </>
       )}

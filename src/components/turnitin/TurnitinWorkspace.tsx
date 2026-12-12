@@ -49,6 +49,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { getMyTurnitinPostpaidInvoiceOverview } from "@/lib/turnitin-postpaid-invoices.functions";
 import { downloadTopRatedInvoice } from "@/lib/turnitin-postpaid-invoice-pdf";
 import { getActiveGatewayInfo } from "@/lib/active-gateway.functions";
+import { getMyTurnitinSimilarityAccount } from "@/lib/turnitin-similarity.functions";
 import { isTurnsDetectSimilarityOnly, type TurnitinCheckType } from "@/lib/turnitin-check-type";
 import { shouldShowOriginalityAsteriskPercent } from "@/lib/turnitin-ai-score";
 import { TurnitinReportSettingsButton } from "@/components/turnitin/TurnitinReportSettingsButton";
@@ -228,7 +229,16 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   });
   const provider = uploadProvider.data;
   const usesTurnsDetect = provider === "turnsdetect";
-  const similarityOnlySelected = usesTurnsDetect && checkType === "similarity_only";
+  const similarityAccount = useQuery({
+    queryKey: ["turnitin-similarity-account"],
+    queryFn: getMyTurnitinSimilarityAccount,
+    enabled: canConfigureUpload && usesTurnsDetect,
+    refetchOnMount: "always",
+  });
+  const canSelectSimilarity = usesTurnsDetect && similarityAccount.data?.enabled === true && !similarityAccount.isError;
+  const similaritySelectionUnavailable = checkType === "similarity_only" && !canSelectSimilarity;
+  const similarityOnlySelected = canSelectSimilarity && checkType === "similarity_only";
+  const similarityCredits = similarityAccount.data?.availableCredits ?? 0;
   const uploadSettingsReady = !!provider && settingsProvider === provider && !uploadProvider.isError;
   const reportPreferences = useQuery({
     queryKey: ["turnitin-report-preferences"],
@@ -259,7 +269,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   });
 
   const billingPolicy = postpaidInvoices.data?.policy;
-  const isPostpaidForBilling = workspace.data?.account.billing_mode === "postpaid";
+  const isPostpaidForBilling = !similarityOnlySelected && workspace.data?.account.billing_mode === "postpaid";
   const billingUnverified = !!isPostpaidForBilling &&
     (postpaidInvoices.isPending || postpaidInvoices.isError || !billingPolicy);
   const billingPaymentRequired = !!isPostpaidForBilling && !!billingPolicy?.blocked;
@@ -271,9 +281,13 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   const cannotSubmitForBilling = billingUnverified || billingPaymentRequired || billingPendingCapacity;
 
   const overFileWordLimit = !usesTurnsDetect && wordCount.status === "done" && (wordCount.words ?? 0) > MAX_WORDS_PER_FILE;
-  const canSubmitNow = uploadSettingsReady && !!selectedFile && !overFileWordLimit && !!workspace.data?.foundationReady &&
-    (workspace.data.account.billing_mode === "postpaid" ||
-      workspace.data.summary.available_credits >= selectedFiles.length) && !cannotSubmitForBilling && !submitting;
+  const overTurnsDetectAiLimit = usesTurnsDetect && !similarityOnlySelected && selectedFiles.some(
+    (file) => (fileWords.get(file) || manualFileWords.get(file) || 0) > MAX_WORDS_FOR_AI,
+  );
+  const uploadCredits = similarityOnlySelected ? similarityCredits : workspace.data?.summary.available_credits ?? 0;
+  const canSubmitNow = uploadSettingsReady && !!selectedFile && !overFileWordLimit &&
+    !overTurnsDetectAiLimit && !similaritySelectionUnavailable && !!workspace.data?.foundationReady &&
+    (isPostpaidForBilling || uploadCredits >= selectedFiles.length) && !cannotSubmitForBilling && !submitting;
   useEffect(() => {
     onSubmitStateChange?.(canSubmitNow, submitting, billingPaymentRequired);
   }, [canSubmitNow, submitting, billingPaymentRequired, onSubmitStateChange]);
@@ -694,6 +708,10 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
       setSubmitError("Report settings could not be loaded. Try again before submitting.");
       return;
     }
+    if (similaritySelectionUnavailable) {
+      setSubmitError("Similarity Only is unavailable. Review the check type before submitting.");
+      return;
+    }
     if (cannotSubmitForBilling) {
       setSubmitError(billingPaymentRequired
         ? "Payment required: your postpaid billing limit has been reached. Pay your outstanding balance to submit another file."
@@ -713,13 +731,14 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
     }
 
     const summary = workspace.data?.summary;
-    const isPostpaid = workspace.data?.account.billing_mode === "postpaid";
+    const isPostpaid = isPostpaidForBilling;
     if (!workspace.data?.foundationReady) {
       setSubmitError("The Turnitin workspace is not ready in this environment.");
       return;
     }
-    if (!summary || (!isPostpaid && summary.available_credits < selectedFiles.length)) {
-      setSubmitError(`You need ${selectedFiles.length} available Turnitin check credit${selectedFiles.length === 1 ? "" : "s"} for these files.`);
+    if (!summary || (!isPostpaid && uploadCredits < selectedFiles.length)) {
+      const creditLabel = similarityOnlySelected ? "Similarity Only" : "Turnitin check";
+      setSubmitError(`You need ${selectedFiles.length} available ${creditLabel} credit${selectedFiles.length === 1 ? "" : "s"} for these files.`);
       return;
     }
 
@@ -746,7 +765,13 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
       );
       return;
     }
-    if (!similarityOnlySelected && !confirmedOverLimit && largest > MAX_WORDS_FOR_AI) {
+    if (usesTurnsDetect && !similarityOnlySelected && largest > MAX_WORDS_FOR_AI) {
+      setSubmitError(canSelectSimilarity
+        ? "Select Similarity Only for documents over 30,000 words."
+        : "AI + Similarity accepts up to 30,000 words per file. Please split this document.");
+      return;
+    }
+    if (!usesTurnsDetect && !confirmedOverLimit && largest > MAX_WORDS_FOR_AI) {
       setOverLimitConfirmOpen(true);
       return;
     }
@@ -768,7 +793,6 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
             expectedProvider: provider,
             checkType: similarityOnlySelected ? "similarity_only" : "ai_similarity",
             wordCount: getWordCount(selectedFile),
-            acknowledgedAiLimit: confirmedOverLimit,
             filename: selectedFile.name,
             mimeType: mimeForFile(selectedFile),
             sizeBytes: selectedFile.size,
@@ -831,6 +855,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["turnitin-workspace"] }),
       qc.invalidateQueries({ queryKey: ["turnitin-upload-provider"] }),
+      qc.invalidateQueries({ queryKey: ["turnitin-similarity-account"] }),
     ]);
     const remaining = selectedFiles.filter((file) => !handled.has(file));
     if (!errors.length) {
@@ -1345,7 +1370,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
         )
       ) : null}
 
-      {(view === "all" || view === "submit") && !billingPaymentRequired ? (
+      {(view === "all" || view === "submit") && (!billingPaymentRequired || canSelectSimilarity || similaritySelectionUnavailable) ? (
         <div className={compactSubmit ? "rounded-xl border bg-card p-3 sm:p-4" : "rounded-2xl border bg-card p-6 shadow-card"}>
           {billingPendingCapacity ? (
             <div role="alert" className="mb-5 rounded-xl border border-amber-500/40 bg-amber-50 p-4 text-sm text-amber-950">
@@ -1378,7 +1403,15 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
             </div>
           </div>
 
-          {usesTurnsDetect && uploadSettingsReady && (
+          {similaritySelectionUnavailable && (
+            <p role="alert" className="mt-3 text-sm text-destructive">
+              Similarity Only is unavailable.{" "}
+              <button type="button" className="underline" onClick={() => setCheckType("ai_similarity")}>
+                Switch to AI + Similarity
+              </button>
+            </p>
+          )}
+          {canSelectSimilarity && uploadSettingsReady && (
             <fieldset disabled={submitting} className="mt-5">
               <legend className="text-sm font-semibold">Check type</legend>
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -1400,7 +1433,8 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
                 ))}
               </div>
               <p className="mt-2 text-xs text-muted-foreground">
-                Files over 30,000 words can receive a similarity report.
+                Similarity Only balance: <strong>{similarityCredits} {similarityCredits === 1 ? "credit" : "credits"}</strong>.
+                Choose Similarity Only for files over 30,000 words.
               </p>
             </fieldset>
           )}
@@ -1499,7 +1533,13 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               Over 50,000 words: Turnitin cannot check files this long. Please split the document into parts of 50,000 words or fewer.
             </p>
-          ) : !similarityOnlySelected && selectedFiles.some(
+          ) : overTurnsDetectAiLimit ? (
+            <p role="alert" className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs leading-5 text-amber-700">
+              {canSelectSimilarity
+                ? "Select Similarity Only for files over 30,000 words. This uses your separate Similarity Only balance."
+                : "AI + Similarity accepts up to 30,000 words per file. Please split the document."}
+            </p>
+          ) : !usesTurnsDetect && selectedFiles.some(
             (file) => (fileWords.get(file) || manualFileWords.get(file) || 0) > MAX_WORDS_FOR_AI,
           ) ? (
             <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs leading-5 text-amber-700">
@@ -1696,7 +1736,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
             </details>
           </fieldset>
 
-          <div className="mt-5 rounded-xl border border-blue-500/30 bg-blue-500/5 p-4">
+          <div hidden={similarityOnlySelected} className="mt-5 rounded-xl border border-blue-500/30 bg-blue-500/5 p-4">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <ShieldCheck className="h-4 w-4 text-blue-700" />
               Requirements for AI Detection
@@ -1714,7 +1754,9 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
 
           <div className="mt-4 rounded-xl border bg-muted/20 p-4 text-sm">
             <strong>
-              {isPostpaid
+              {similarityOnlySelected
+                ? "Each accepted document uses one Similarity Only credit."
+                : isPostpaid
                 ? selectedFiles.length > 1
                   ? `These ${selectedFiles.length} checks will add ${formatNaira((account.postpaid_rate_ngn ?? 0) * selectedFiles.length)} to your Postpaid balance if all documents are accepted.`
                   : `This check will add ${formatNaira(account.postpaid_rate_ngn ?? 0)} to your Postpaid balance after the provider accepts the document.`
@@ -1725,7 +1767,9 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
                     : "This check will use 1 credit after Originality Reports accepts the document."}
             </strong>
             <div className="mt-1 text-xs text-muted-foreground">
-              {isPostpaid ? (
+              {similarityOnlySelected ? (
+                <>You have {similarityCredits} separate Similarity Only {similarityCredits === 1 ? "credit" : "credits"} available.</>
+              ) : isPostpaid ? (
                 <>
                   No prepaid credit is required. You currently have {postpaid.unpaid_checks} unpaid
                   check{postpaid.unpaid_checks === 1 ? "" : "s"} with an outstanding balance of{" "}
@@ -1737,8 +1781,10 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
                   {summary.available_credits === 1 ? "" : "s"}.
                 </>
               )}{" "}
-              If AI detection is unavailable because a document does not meet the AI requirements,
-              a completed similarity report is still a completed check.
+              {!similarityOnlySelected && (
+                <>If AI detection is unavailable because a document does not meet the AI requirements,
+                  a completed similarity report is still a completed check.</>
+              )}
             </div>
           </div>
 
@@ -1755,7 +1801,9 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
               !foundationReady ||
               cannotSubmitForBilling ||
               overFileWordLimit ||
-              (!isPostpaid && summary.available_credits < selectedFiles.length)
+              overTurnsDetectAiLimit ||
+              similaritySelectionUnavailable ||
+              (!isPostpaidForBilling && uploadCredits < selectedFiles.length)
             }
             className={compactSubmit ? "sr-only" : "mt-6 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-glow hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"}
           >

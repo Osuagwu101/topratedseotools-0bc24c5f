@@ -14,17 +14,21 @@ export function resolveTurnsDetectSimilarityOnly(
   usesTurnsDetect: boolean,
   checkType: TurnitinCheckType,
   overAiLimit: boolean,
-  acknowledgedAiLimit: boolean,
+  hasSimilarityAccess: boolean,
 ): boolean {
   if (checkType === "similarity_only") {
     if (!usesTurnsDetect) {
       throw new Error("Similarity Only is unavailable with the current report provider.");
     }
+    if (!hasSimilarityAccess) {
+      throw new Error("Similarity Only is not enabled for your account.");
+    }
     return true;
   }
-  if (!usesTurnsDetect || !overAiLimit) return false;
-  if (!acknowledgedAiLimit) {
-    throw new Error("Confirm that the document will receive a similarity report only.");
+  if (usesTurnsDetect && overAiLimit) {
+    throw new Error(hasSimilarityAccess
+      ? "Select Similarity Only for documents over 30,000 words."
+      : "AI + Similarity accepts up to 30,000 words per file. Please split this document.");
   }
-  return true;
+  return false;
 }
