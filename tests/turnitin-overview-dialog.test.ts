@@ -68,7 +68,8 @@ check(workspace.includes("await submitTurnitinJob") &&
   workspace.includes("await qc.invalidateQueries") &&
   workspace.includes("onSubmitSuccess?.()"),
   "confirmed submission refreshes workspace and returns to Overview");
-check((workspace.match(/label="Download"/g) || []).length === 4 &&
+check((workspace.match(/label="Download"/g) || []).length === 2 &&
+  (workspace.match(/label=\{similarityOnly \? "Download similarity report" : "Download"\}/g) || []).length === 2 &&
   workspace.includes('value >= 60 ? "text-red-700"') &&
   workspace.includes('value >= 30 ? "text-amber-700"'),
   "desktop/mobile history place color-coded scores over their report download actions");

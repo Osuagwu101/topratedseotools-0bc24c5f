@@ -44,7 +44,7 @@ assert(
   "desktop history column order: Document, Similarity, AI, Status, Submitted, Actions");
 
 assert(
-  row.indexOf('const ai = reportFor(job, "ai")') >= 0 &&
+  row.includes('reportFor(job, "ai")') &&
   row.indexOf('job.ai_percentage') < row.indexOf("<StatusBadge") &&
   row.indexOf("<StatusBadge") < row.indexOf("<HistorySubmittedDate") &&
   row.indexOf("<HistorySubmittedDate") < row.indexOf('title="Delete check"'),

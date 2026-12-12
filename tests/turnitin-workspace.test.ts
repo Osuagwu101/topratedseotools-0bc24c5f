@@ -138,7 +138,8 @@ assert(
     workspace.includes("<Score value={job.similarity_percentage}") &&
     workspace.includes("value={job.ai_percentage}") &&
     workspace.includes("asterisk={shouldShowOriginalityAsteriskPercent({") &&
-    (workspace.match(/label="Download"/g) ?? []).length === 4,
+    (workspace.match(/label="Download"/g) ?? []).length === 2 &&
+    (workspace.match(/label=\{similarityOnly \? "Download similarity report" : "Download"\}/g) ?? []).length === 2,
   "history shows separate similarity/AI scores and downloads on desktop and mobile",
 );
 
