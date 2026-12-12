@@ -78,7 +78,6 @@ const intentInput = z.object({
   expectedProvider: uploadProviderSchema.optional(),
   checkType: z.enum(["ai_similarity", "similarity_only"]).default("ai_similarity"),
   wordCount: z.number().int().nonnegative().nullable().optional(),
-  acknowledgedAiLimit: z.boolean().optional(),
   filename: z.string().trim().min(1).max(255),
   mimeType: z.string().trim().min(1).max(150),
   sizeBytes: z.number().int().min(1).max(MAX_FILE_BYTES),
@@ -206,7 +205,6 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
     }
 
     const admin = await adminClient();
-    const billing = await getTurnitinBillingMode(admin, context.userId);
 
     // Fail before reserving a prepaid credit or opening a Postpaid job when the provider session is stale
     // or the prepaid master account has no upstream slots.
@@ -228,12 +226,24 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
     if (!useTurnsDetect && (data.wordCount ?? 0) > MAX_WORDS_PER_FILE) {
       throw new Error("Please split the document into parts of 50,000 words or fewer.");
     }
+    const needsSimilarityAccess = useTurnsDetect && (data.checkType === "similarity_only" || overAiLimit);
+    const similarityAccount = needsSimilarityAccess
+      ? await admin.from("turnitin_similarity_accounts").select("enabled, available_credits")
+        .eq("user_id", context.userId).maybeSingle()
+      : null;
+    if (similarityAccount?.error) throw new Error("Could not verify Similarity Only access.");
     const similarityOnly = resolveTurnsDetectSimilarityOnly(
       useTurnsDetect,
       data.checkType,
       overAiLimit,
-      data.acknowledgedAiLimit === true,
+      similarityAccount?.data?.enabled === true,
     );
+    if (similarityOnly && similarityAccount.data.available_credits < 1) {
+      throw new Error("You do not have an available Similarity Only credit.");
+    }
+    const billing = similarityOnly
+      ? { billingMode: "prepaid" as const }
+      : await getTurnitinBillingMode(admin, context.userId);
     const balances = useTurnsDetect ? await checkTurnsDetectBalance(admin) : null;
     const availableSlots = balances
       ? similarityOnly ? balances.similarityCredits : balances.aiPlagCredits
@@ -280,8 +290,12 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
       author_first_name: data.options.authorFirstName?.trim() || null,
       author_last_name: data.options.authorLastName?.trim() || null,
       billing_mode: billing.billingMode,
+      similarity_billing: similarityOnly,
     });
     if (jobError) {
+      if (jobError.message === "TURNITIN_SIMILARITY_ACCESS_REQUIRED") {
+        throw new Error("Similarity Only is not enabled for your account.");
+      }
       if (/TURNITIN_POSTPAID_PAYMENT_REQUIRED/i.test(jobError.message))
         throw new Error("Your postpaid billing threshold has been reached. Please settle your outstanding balance or contact Admin.");
       if (/TURNITIN_POSTPAID_FILE_LIMIT_PENDING/i.test(jobError.message))
@@ -296,6 +310,9 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
       });
       if (reserveError) {
         await admin.from("turnitin_jobs").delete().eq("id", jobId);
+        if (reserveError.message === "TURNITIN_SIMILARITY_NO_CREDIT") {
+          throw new Error("Similarity Only is disabled or you have no available Similarity Only credits.");
+        }
         if (/TURNITIN_NO_CREDIT/i.test(reserveError.message)) {
           throw new Error("You do not have an available Turnitin check credit.");
         }
@@ -712,6 +729,13 @@ async function storeReport(
 }
 
 async function syncOneJob(admin: any, userId: string, job: any) {
+  if (job.similarity_billing && job.upstream_submission_id && job.credit_state === "reserved") {
+    const { error } = await admin.rpc("turnitin_consume_reserved_credit", {
+      _user_id: userId, _job_id: job.id, _upstream_submission_id: job.upstream_submission_id,
+    });
+    if (error) throw new Error(error.message);
+    job = { ...job, credit_state: "consumed" };
+  }
   if (
     !job.upstream_submission_id ||
     (job.billing_mode !== "postpaid" && job.credit_state !== "consumed")

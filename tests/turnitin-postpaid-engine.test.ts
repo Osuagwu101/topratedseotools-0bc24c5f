@@ -159,7 +159,8 @@ assert(
 
 assert(
   workspace.includes('const isPostpaid = account.billing_mode === "postpaid"') &&
-    workspace.includes("!isPostpaid && summary.available_credits < selectedFiles.length") &&
+    workspace.includes("!isPostpaid && uploadCredits < selectedFiles.length") &&
+    workspace.includes("!similarityOnlySelected && workspace.data?.account.billing_mode") &&
     workspace.includes("No prepaid credit is required."),
   "Postpaid users may submit at zero credits while prepaid zero-credit blocking remains intact",
 );
