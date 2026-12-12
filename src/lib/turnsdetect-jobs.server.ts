@@ -1,4 +1,4 @@
-import { TURNSDETECT_SIMILARITY_FORMAT } from "@/lib/turnitin-check-type";
+import { TURNSDETECT_SIMILARITY_FORMAT, type TurnsDetectSimilarityVersion } from "@/lib/turnitin-check-type";
 import type { OriginalitySubmission, OriginalityUploadOptions } from "@/lib/turnitin-originality.server";
 import { decryptTurnsDetectSession, turnsDetectAuthHeaders, verifyTurnsDetectSession } from "@/lib/turnsdetect-token-session.server";
 
@@ -49,7 +49,10 @@ function jobPath(id: string) {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function submitTurnsDetectDocument(admin: any, options: OriginalityUploadOptions) {
+export async function submitTurnsDetectDocument(
+  admin: any,
+  options: OriginalityUploadOptions & { similarityVersion?: TurnsDetectSimilarityVersion },
+) {
   const token = await loadToken(admin);
   const reportView = options.reportView === "match_groups" ? "class_view" : "originality";
   const similarityOnly = options.reportFormat === TURNSDETECT_SIMILARITY_FORMAT;
@@ -60,7 +63,9 @@ export async function submitTurnsDetectDocument(admin: any, options: Originality
     fields: {
       report_type: similarityOnly ? TURNSDETECT_SIMILARITY_FORMAT : "turnitin_ai_plag",
       ...(!similarityOnly ? { report_view: reportView } : {}),
-      ...(similarityOnly || reportView === "class_view" ? { similarity_version: "new" } : {}),
+      ...(similarityOnly
+        ? { similarity_version: options.similarityVersion ?? "new" }
+        : reportView === "class_view" ? { similarity_version: "new" } : {}),
       title: options.reportTitle,
       author: [options.authorFirstName, options.authorLastName].filter(Boolean).join(" "),
       exclude_bibliography: String(options.excludeBibliography),

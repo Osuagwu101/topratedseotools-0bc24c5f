@@ -1,5 +1,8 @@
 export type TurnitinCheckType = "ai_similarity" | "similarity_only";
 
+export const TURNSDETECT_SIMILARITY_VERSIONS = ["new", "classic"] as const;
+export type TurnsDetectSimilarityVersion = (typeof TURNSDETECT_SIMILARITY_VERSIONS)[number];
+
 export const TURNSDETECT_SIMILARITY_FORMAT = "turnitin_similarity";
 
 export function isTurnsDetectSimilarityOnly(job: {

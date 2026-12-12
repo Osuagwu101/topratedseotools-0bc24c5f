@@ -18,6 +18,7 @@ import {
   isTurnsDetectSimilarityOnly,
   resolveTurnsDetectSimilarityOnly,
   TURNSDETECT_SIMILARITY_FORMAT,
+  TURNSDETECT_SIMILARITY_VERSIONS,
 } from "@/lib/turnitin-check-type";
 import { MAX_WORDS_FOR_AI, MAX_WORDS_PER_FILE } from "@/lib/turnitin-word-count";
 import { DEFAULT_TURNSDETECT_UPLOAD_SETTINGS } from "@/lib/turnitin-report-preferences";
@@ -54,6 +55,7 @@ const optionsSchema = z
     smallMatchThreshold: z.number().int().nullable().optional(),
     reportView: z.enum(["sources", "match_groups"]).default("sources"),
     reportFormat: z.string().trim().max(80).nullable().optional(),
+    similarityVersion: z.enum(TURNSDETECT_SIMILARITY_VERSIONS).optional(),
     reportTitle: z.string().trim().max(500).nullable().optional(),
     authorFirstName: z.string().trim().max(200).nullable().optional(),
     authorLastName: z.string().trim().max(200).nullable().optional(),
@@ -291,6 +293,7 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
       author_last_name: data.options.authorLastName?.trim() || null,
       billing_mode: billing.billingMode,
       similarity_billing: similarityOnly,
+      turnsdetect_similarity_version: similarityOnly ? data.options.similarityVersion ?? "new" : null,
     });
     if (jobError) {
       if (jobError.message === "TURNITIN_SIMILARITY_ACCESS_REQUIRED") {
@@ -522,6 +525,7 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
             : Number(job.small_match_threshold),
         reportView: job.report_view === "sources" ? "sources" : "match_groups",
         reportFormat: job.report_format,
+        similarityVersion: job.turnsdetect_similarity_version ?? undefined,
         reportTitle: job.report_title || job.original_filename,
         authorFirstName: job.author_first_name,
         authorLastName: job.author_last_name,

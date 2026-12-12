@@ -102,8 +102,12 @@ try {
   }, { preconnect: originalFetch.preconnect });
 
   deepStrictEqual(await readTurnsDetectBalance(admin), { aiPlagCredits: 146, similarityCredits: 0 });
-  for (const [reportView, exclude, similarityOnly] of [
-    ["sources", true, false], ["match_groups", false, false], ["sources", true, true],
+  for (const [reportView, exclude, similarityOnly, version] of [
+    ["sources", true, false, undefined],
+    ["match_groups", false, false, undefined],
+    ["sources", true, true, undefined],
+    ["sources", true, true, "new"],
+    ["sources", true, true, "classic"],
   ] as const) {
     let posted = false;
     let disposed = false;
@@ -118,7 +122,7 @@ try {
         const body = init.body as FormData;
         deepStrictEqual(body.get("report_type"), similarityOnly ? "turnitin_similarity" : "turnitin_ai_plag");
         deepStrictEqual(body.get("report_view"), similarityOnly ? null : reportView === "sources" ? "originality" : "class_view");
-        deepStrictEqual(body.get("similarity_version"), similarityOnly || reportView === "match_groups" ? "new" : null);
+        deepStrictEqual(body.get("similarity_version"), similarityOnly ? version ?? "new" : reportView === "match_groups" ? "new" : null);
         deepStrictEqual(body.get("exclude_bibliography"), String(exclude));
         deepStrictEqual(body.get("exclude_quotes"), String(exclude));
         deepStrictEqual([...new Uint8Array(await (body.get("file") as File).arrayBuffer())], [1]);
@@ -160,11 +164,12 @@ try {
     const result = await submitTurnsDetectDocument(admin, {
       ...turnsDetectDefaults, reportView, excludeBibliography: exclude, excludeQuotes: exclude,
       filename: "test.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-      bytes: new Uint8Array([1]), uploadToken: "test", reportFormat: similarityOnly ? "turnitin_similarity" : null, reportTitle: "Test",
+      bytes: new Uint8Array([1]), uploadToken: "test", reportFormat: similarityOnly ? "turnitin_similarity" : null,
+      similarityVersion: version, reportTitle: "Test",
       authorFirstName: null, authorLastName: null, folderId: null,
     });
     check(result.submissionId === "VT-0123456789ABCDEF" && posted && disposed,
-      `TurnsDetect submits ${similarityOnly ? "Similarity Only" : reportView} from its own origin and closes the private browser context`);
+      `TurnsDetect submits ${similarityOnly ? `Similarity Only (${version ?? "legacy default"})` : reportView} from its own origin and closes the private browser context`);
   }
 } finally {
   globalThis.fetch = originalFetch;

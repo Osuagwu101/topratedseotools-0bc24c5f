@@ -6,7 +6,7 @@ import ts from 'typescript';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
-import { isTurnsDetectSimilarityOnly, resolveTurnsDetectSimilarityOnly } from '../src/lib/turnitin-check-type.ts';
+import { isTurnsDetectSimilarityOnly, resolveTurnsDetectSimilarityOnly, TURNSDETECT_SIMILARITY_VERSIONS } from '../src/lib/turnitin-check-type.ts';
 import { DEFAULT_TURNSDETECT_UPLOAD_SETTINGS } from '../src/lib/turnitin-report-preferences.ts';
 import { TurnitinDownloadSlots, MAX_TURNITIN_BATCH_FILES } from '../src/lib/turnitin-transfers.ts';
 
@@ -30,7 +30,7 @@ async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 
     '@tanstack/react-query': { useQuery: query, useQueryClient: () => queryClient },
     '@tanstack/react-router': { Link: pass },
     'lucide-react': new Proxy({}, { get: (_, name) => props => React.createElement('i', { 'data-icon': name, className: props.className }) }),
-    '@/lib/turnitin-check-type': { isTurnsDetectSimilarityOnly },
+    '@/lib/turnitin-check-type': { isTurnsDetectSimilarityOnly, TURNSDETECT_SIMILARITY_VERSIONS },
     '@/lib/turnitin-report-preferences': { DEFAULT_TURNSDETECT_UPLOAD_SETTINGS },
     '@/lib/turnitin-ai-score': { shouldShowOriginalityAsteriskPercent: () => false },
     '@/lib/turnitin-transfers': { TurnitinDownloadSlots, MAX_TURNITIN_BATCH_FILES },
@@ -182,12 +182,16 @@ test('TurnsDetect lets customers select Similarity Only before uploading a batch
   const ui = await mount({ provider: 'turnsdetect', credits: 0, similarityAccount: { enabled: true, availableCredits: 2 }, words: file => file.name === 'file-0.pdf' ? null : 57_000 });
   try {
     assert(document.querySelector('input[value="ai_similarity"]').checked);
+    assert.equal(document.querySelector('[name="turnitin-similarity-version"]'), null);
     await act(async () => document.querySelector('input[value="similarity_only"]').click());
+    assert(document.querySelector('input[value="new"]').checked);
+    await act(async () => document.querySelector('input[value="classic"]').click());
     await ui.select(files(2));
     assert.doesNotMatch(document.body.textContent, /Enter word count/);
     await act(async () => ui.run().click());
     assert.equal(ui.intents.length, 2);
     assert.deepEqual(ui.intents.map(intent => intent.checkType), ['similarity_only', 'similarity_only']);
+    assert.deepEqual(ui.intents.map(intent => intent.options.similarityVersion), ['classic', 'classic']);
     assert.equal(ui.intents[1].wordCount, 57_000);
   } finally { await ui.close(); }
 });
