@@ -18,6 +18,7 @@ export function resolveTurnsDetectSimilarityOnly(
   checkType: TurnitinCheckType,
   overAiLimit: boolean,
   hasSimilarityAccess: boolean,
+  confirmedOverLimit = false,
 ): boolean {
   if (checkType === "similarity_only") {
     if (!usesTurnsDetect) {
@@ -29,9 +30,10 @@ export function resolveTurnsDetectSimilarityOnly(
     return true;
   }
   if (usesTurnsDetect && overAiLimit) {
-    throw new Error(hasSimilarityAccess
-      ? "Select Similarity Only for documents over 30,000 words."
-      : "AI + Similarity accepts up to 30,000 words per file. Please split this document.");
+    if (!confirmedOverLimit) {
+      throw new Error("Confirm that files over 30,000 words will receive a similarity report only.");
+    }
+    return true;
   }
   return false;
 }
