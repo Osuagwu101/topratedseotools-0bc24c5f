@@ -49,6 +49,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { getMyTurnitinPostpaidInvoiceOverview } from "@/lib/turnitin-postpaid-invoices.functions";
 import { downloadTopRatedInvoice } from "@/lib/turnitin-postpaid-invoice-pdf";
 import { getActiveGatewayInfo } from "@/lib/active-gateway.functions";
+import { isTurnsDetectSimilarityOnly, type TurnitinCheckType } from "@/lib/turnitin-check-type";
 import { shouldShowOriginalityAsteriskPercent } from "@/lib/turnitin-ai-score";
 import { TurnitinReportSettingsButton } from "@/components/turnitin/TurnitinReportSettingsButton";
 import { getMyTurnitinReportPreferences } from "@/lib/turnitin-report-preferences.functions";
@@ -73,6 +74,11 @@ import {
 const UNIT_PRICE_NGN = TURNITIN_CREDIT_UNIT_PRICE_NGN;
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
 const ACCEPTED_EXTENSIONS = [".pdf", ".doc", ".docx"];
+const CHECK_TYPES = [
+  { value: "ai_similarity", label: "AI + Similarity", description: "AI writing and source matches" },
+  { value: "similarity_only", label: "Similarity Only", description: "Source matches in a downloadable report" },
+] as const;
+
 
 function formatNaira(value: number) {
   return new Intl.NumberFormat("en-NG", {
@@ -162,6 +168,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   const [fileError, setFileError] = useState<string | null>(null);
   const [wordCount, setWordCount] = useState<{ status: "idle" | "counting" | "done" | "unavailable"; words: number | null }>({ status: "idle", words: null });
   const wordCountPromise = useRef<Promise<Map<File, number | null>> | null>(null);
+  const [checkType, setCheckType] = useState<TurnitinCheckType>("ai_similarity");
   const [overLimitConfirmOpen, setOverLimitConfirmOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -221,6 +228,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   });
   const provider = uploadProvider.data;
   const usesTurnsDetect = provider === "turnsdetect";
+  const similarityOnlySelected = usesTurnsDetect && checkType === "similarity_only";
   const uploadSettingsReady = !!provider && settingsProvider === provider && !uploadProvider.isError;
   const reportPreferences = useQuery({
     queryKey: ["turnitin-report-preferences"],
@@ -716,7 +724,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
     }
 
     let counts = fileWords;
-    if (wordCount.status === "counting" && wordCountPromise.current) {
+    if (!similarityOnlySelected && wordCount.status === "counting" && wordCountPromise.current) {
       const pendingCounts = wordCountPromise.current;
       counts = usesTurnsDetect ? await pendingCounts : await Promise.race([
         pendingCounts,
@@ -727,7 +735,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
       const estimated = counts.get(file);
       return usesTurnsDetect && !estimated ? manualFileWords.get(file) ?? null : estimated ?? null;
     };
-    if (usesTurnsDetect && selectedFiles.some((file) => getWordCount(file) == null)) {
+    if (usesTurnsDetect && !similarityOnlySelected && selectedFiles.some((file) => getWordCount(file) == null)) {
       setSubmitError("Enter the word count for each file where TopRated could not count the words.");
       return;
     }
@@ -738,7 +746,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
       );
       return;
     }
-    if (!confirmedOverLimit && largest > MAX_WORDS_FOR_AI) {
+    if (!similarityOnlySelected && !confirmedOverLimit && largest > MAX_WORDS_FOR_AI) {
       setOverLimitConfirmOpen(true);
       return;
     }
@@ -758,6 +766,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
         intent = await createTurnitinUploadIntent({
           data: {
             expectedProvider: provider,
+            checkType: similarityOnlySelected ? "similarity_only" : "ai_similarity",
             wordCount: getWordCount(selectedFile),
             acknowledgedAiLimit: confirmedOverLimit,
             filename: selectedFile.name,
@@ -1369,6 +1378,33 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
             </div>
           </div>
 
+          {usesTurnsDetect && uploadSettingsReady && (
+            <fieldset disabled={submitting} className="mt-5">
+              <legend className="text-sm font-semibold">Check type</legend>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                {CHECK_TYPES.map((type) => (
+                  <label key={type.value} className="flex cursor-pointer items-start gap-2 rounded-xl border p-3 has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+                    <input
+                      type="radio"
+                      name="turnitin-check-type"
+                      value={type.value}
+                      checked={type.value === checkType}
+                      onChange={() => setCheckType(type.value)}
+                      className="mt-1 accent-primary"
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold">{type.label}</span>
+                      <span className="text-xs text-muted-foreground">{type.description}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Files over 30,000 words can receive a similarity report.
+              </p>
+            </fieldset>
+          )}
+
           <input
             ref={fileInputRef}
             disabled={cannotSubmitForBilling || submitting}
@@ -1397,7 +1433,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
                             ? " · word count unavailable for this file"
                             : ""}
                     </div>
-                    {usesTurnsDetect && wordCount.status !== "counting" && !fileWords.get(file) && (
+                    {usesTurnsDetect && !similarityOnlySelected && wordCount.status !== "counting" && !fileWords.get(file) && (
                       <label className="mt-2 block text-xs font-medium">
                         Enter word count for this file
                         <input
@@ -1463,10 +1499,12 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               Over 50,000 words: Turnitin cannot check files this long. Please split the document into parts of 50,000 words or fewer.
             </p>
-          ) : !usesTurnsDetect && selectedFile && wordCount.status === "done" && (wordCount.words ?? 0) > MAX_WORDS_FOR_AI ? (
+          ) : !similarityOnlySelected && selectedFiles.some(
+            (file) => (fileWords.get(file) || manualFileWords.get(file) || 0) > MAX_WORDS_FOR_AI,
+          ) ? (
             <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs leading-5 text-amber-700">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              Over 30,000 words: AI detection will not be available for this document. You will get the similarity report only, and the check is charged as normal.
+              Documents over 30,000 words receive a similarity report only. The normal charge applies to each accepted document.
             </p>
           ) : null}
 
@@ -1536,7 +1574,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
             </p>
           )}
           <fieldset disabled={submitting} hidden={!uploadSettingsReady}>
-            <div className="mt-5">
+            <div className={similarityOnlySelected ? "hidden" : "mt-5"}>
               <div className="flex items-center justify-between gap-3">
                 <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   {usesTurnsDetect ? "Report view" : "Similarity report view"}
@@ -1733,8 +1771,8 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
               <AlertDialogHeader>
                 <AlertDialogTitle>No AI report for this document</AlertDialogTitle>
                 <AlertDialogDescription>
-                  At least one selected document has about {(wordCount.words ?? 0).toLocaleString()} words, which is over the 30,000-word limit for AI detection.
-                  {usesTurnsDetect ? "Each accepted document still uses one check at the normal price" : "Only a similarity report will be produced for documents over that limit. Each accepted document still uses one check at the normal price"}
+                  Documents over 30,000 words will receive a similarity report only.
+                  Each accepted document still uses one check at the normal price
                   {isPostpaid ? " on your Postpaid account" : " (1 credit)"}.
                 </AlertDialogDescription>
               </AlertDialogHeader>
@@ -2083,6 +2121,7 @@ function HistoryDownloadMenu({ job, downloadingReport, onDownload, downloadingOr
   onDownloadOriginal: (jobId: string) => void;
 }) {
   const pending = downloadingOriginal === job.id || job.reports.some(r => downloadingReport.has(r.id));
+  const similarityOnly = isTurnsDetectSimilarityOnly(job);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -2097,8 +2136,8 @@ function HistoryDownloadMenu({ job, downloadingReport, onDownload, downloadingOr
           <Download /> Download original submission
         </DropdownMenuItem>
         {!job.source_storage_path ? <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">Original file no longer available</DropdownMenuLabel> : null}
-        <DropdownMenuSeparator />
-        {(["similarity", "ai"] as const).map(type => {
+        {!similarityOnly && <DropdownMenuSeparator />}
+        {!similarityOnly && (["similarity", "ai"] as const).map(type => {
           const report = reportFor(job, type);
           return <DropdownMenuItem key={type} disabled={report?.status !== "available" || downloadingReport.has(report?.id ?? "")} onSelect={() => { if (report) onDownload(report); }}>
             {downloadingReport.has(report?.id ?? "") ? <LoaderCircle className="animate-spin" /> : <Download />} Download {type === "ai" ? "AI" : "Similarity"} report
@@ -2122,7 +2161,8 @@ function HistoryRow({
   onDelete: (job: TurnitinJobRow) => void;
 }) {
   const similarity = reportFor(job, "similarity");
-  const ai = reportFor(job, "ai");
+  const similarityOnly = isTurnsDetectSimilarityOnly(job);
+  const ai = similarityOnly ? undefined : reportFor(job, "ai");
   const canRetry = job.status === "uploading" &&
     (job.billing_mode === "postpaid" || job.credit_state === "reserved") &&
     !!job.upstream_last_error;
@@ -2139,23 +2179,25 @@ function HistoryRow({
       <td className="px-2 py-3">
         <div className="flex flex-col items-start gap-1.5">
           <Score value={job.similarity_percentage} />
-          <ReportButton report={similarity} label="Download" downloadingReport={downloadingReport} onDownload={onDownload} />
+          <ReportButton report={similarity} label={similarityOnly ? "Download similarity report" : "Download"} downloadingReport={downloadingReport} onDownload={onDownload} />
         </div>
       </td>
       <td className="px-2 py-3">
-        <div className="flex flex-col items-start gap-1.5">
-          <Score
-            value={job.ai_percentage}
-            unavailable={job.ai_unavailable_reason}
-            asterisk={shouldShowOriginalityAsteriskPercent({
-              aiPercentage: job.ai_percentage,
-              aiUnavailableReason: job.ai_unavailable_reason,
-              jobStatus: job.status,
-              aiReportAvailable: ai?.status === "available",
-            })}
-          />
-          <ReportButton report={ai} label="Download" downloadingReport={downloadingReport} onDownload={onDownload} />
-        </div>
+        {similarityOnly ? <span className="text-xs text-muted-foreground">Similarity only</span> : (
+          <div className="flex flex-col items-start gap-1.5">
+            <Score
+              value={job.ai_percentage}
+              unavailable={job.ai_unavailable_reason}
+              asterisk={shouldShowOriginalityAsteriskPercent({
+                aiPercentage: job.ai_percentage,
+                aiUnavailableReason: job.ai_unavailable_reason,
+                jobStatus: job.status,
+                aiReportAvailable: ai?.status === "available",
+              })}
+            />
+            <ReportButton report={ai} label="Download" downloadingReport={downloadingReport} onDownload={onDownload} />
+          </div>
+        )}
       </td>
       <td className="px-2 py-3">
         <StatusBadge status={job.status} />
@@ -2166,7 +2208,7 @@ function HistoryRow({
       <td className="px-2 py-3">
         <div className="flex flex-wrap items-center gap-2">
         <HistoryDownloadMenu job={job} downloadingReport={downloadingReport} onDownload={onDownload} downloadingOriginal={downloadingOriginal} onDownloadOriginal={onDownloadOriginal} />
-        {job.status === "completed" && similarity?.status === "available" && job.upstream_submission_id ? (
+        {!similarityOnly && job.status === "completed" && similarity?.status === "available" && job.upstream_submission_id ? (
           <Link to="/turnitin/report/$jobId" params={{ jobId: job.id }}
             className="inline-flex items-center gap-1 rounded-md bg-turnitin-violet px-2.5 py-1.5 text-sm font-semibold text-turnitin-violet-foreground transition hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-turnitin-violet">
             <Eye className="h-3 w-3" /> View report
@@ -2207,7 +2249,8 @@ function HistoryCard({
   onDelete: (job: TurnitinJobRow) => void;
 }) {
   const similarity = reportFor(job, "similarity");
-  const ai = reportFor(job, "ai");
+  const similarityOnly = isTurnsDetectSimilarityOnly(job);
+  const ai = similarityOnly ? undefined : reportFor(job, "ai");
   const canRetry = job.status === "uploading" &&
     (job.billing_mode === "postpaid" || job.credit_state === "reserved") &&
     !!job.upstream_last_error;
@@ -2225,7 +2268,7 @@ function HistoryCard({
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1.5">
           <StatusBadge status={job.status} />
-          {job.status === "completed" && similarity?.status === "available" && job.upstream_submission_id ? (
+          {!similarityOnly && job.status === "completed" && similarity?.status === "available" && job.upstream_submission_id ? (
             <Link to="/turnitin/report/$jobId" params={{ jobId: job.id }}
               className="inline-flex items-center gap-1 rounded-md bg-turnitin-violet px-2.5 py-1.5 text-sm font-semibold text-turnitin-violet-foreground hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-turnitin-violet">
               <Eye className="h-3 w-3" /> View report
@@ -2233,26 +2276,28 @@ function HistoryCard({
           ) : null}
         </div>
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-3 rounded-xl bg-turnitin-violet-soft/40 p-3 text-sm">
+      <div className={`mt-3 grid ${similarityOnly ? "grid-cols-1" : "grid-cols-2"} gap-3 rounded-xl bg-turnitin-violet-soft/40 p-3 text-sm`}>
         <div className="flex flex-col items-start gap-1.5">
-          <div className="text-[11px] uppercase text-muted-foreground">Similarity</div>
+          <div className="text-[11px] uppercase text-muted-foreground">{similarityOnly ? "Similarity only" : "Similarity"}</div>
           <Score value={job.similarity_percentage} />
-          <ReportButton report={similarity} label="Download" downloadingReport={downloadingReport} onDownload={onDownload} />
+          <ReportButton report={similarity} label={similarityOnly ? "Download similarity report" : "Download"} downloadingReport={downloadingReport} onDownload={onDownload} />
         </div>
-        <div className="flex flex-col items-start gap-1.5">
-          <div className="text-[11px] uppercase text-muted-foreground">AI</div>
-          <Score
-            value={job.ai_percentage}
-            unavailable={job.ai_unavailable_reason}
-            asterisk={shouldShowOriginalityAsteriskPercent({
-              aiPercentage: job.ai_percentage,
-              aiUnavailableReason: job.ai_unavailable_reason,
-              jobStatus: job.status,
-              aiReportAvailable: ai?.status === "available",
-            })}
-          />
-          <ReportButton report={ai} label="Download" downloadingReport={downloadingReport} onDownload={onDownload} />
-        </div>
+        {!similarityOnly && (
+          <div className="flex flex-col items-start gap-1.5">
+            <div className="text-[11px] uppercase text-muted-foreground">AI</div>
+            <Score
+              value={job.ai_percentage}
+              unavailable={job.ai_unavailable_reason}
+              asterisk={shouldShowOriginalityAsteriskPercent({
+                aiPercentage: job.ai_percentage,
+                aiUnavailableReason: job.ai_unavailable_reason,
+                jobStatus: job.status,
+                aiReportAvailable: ai?.status === "available",
+              })}
+            />
+            <ReportButton report={ai} label="Download" downloadingReport={downloadingReport} onDownload={onDownload} />
+          </div>
+        )}
       </div>
       <div className="mt-3 flex items-center justify-end gap-2">
         <HistoryDownloadMenu job={job} downloadingReport={downloadingReport} onDownload={onDownload} downloadingOriginal={downloadingOriginal} onDownloadOriginal={onDownloadOriginal} />
