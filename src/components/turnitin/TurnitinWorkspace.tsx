@@ -235,11 +235,13 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   });
   const provider = uploadProvider.data;
   const usesTurnsDetect = provider === "turnsdetect";
+  const showSimilarityBalance = view === "all" || view === "overview";
   const similarityAccount = useQuery({
     queryKey: ["turnitin-similarity-account"],
     queryFn: getMyTurnitinSimilarityAccount,
-    enabled: canConfigureUpload && usesTurnsDetect,
+    enabled: isAuthenticated && (showSimilarityBalance || (canConfigureUpload && usesTurnsDetect)),
     refetchOnMount: "always",
+    refetchInterval: (query) => query.state.data?.expiresAt && !query.state.data.expired ? 30_000 : false,
   });
   const canSelectSimilarity = usesTurnsDetect && similarityAccount.data?.enabled === true && !similarityAccount.isError;
   const similaritySelectionUnavailable = checkType === "similarity_only" && !canSelectSimilarity;
@@ -1079,6 +1081,19 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
 
       ) : null}
 
+      {showSimilarityBalance && similarityAccount.data?.enabled && (
+        <section aria-label="Similarity Only balance">
+          <StatCard
+            icon={Coins}
+            label="Similarity Only credits"
+            value={String(similarityCredits)}
+            hint={similarityAccount.data.expired ? `Expired ${formatDate(similarityAccount.data.expiresAt)}` :
+              similarityAccount.data.expiresAt ? `Expires ${formatDate(similarityAccount.data.expiresAt)}` :
+                "1 credit = 1 Similarity Only check"}
+          />
+        </section>
+      )}
+
       {(view === "all" || view === "buy" || view === "submit") ? (
       <section className={view === "all" ? "grid gap-6 xl:grid-cols-[0.8fr_1.2fr]" : "grid gap-6"}>
         {(view === "all" || view === "buy") ? (
@@ -1796,7 +1811,13 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
             </strong>
             <div className="mt-1 text-xs text-muted-foreground">
               {similarityOnlySelected ? (
-                <>You have {similarityCredits} separate Similarity Only {similarityCredits === 1 ? "credit" : "credits"} available.</>
+                similarityAccount.data?.expired ? (
+                  <>Your Similarity Only credits have expired.</>
+                ) : (
+                  <>You have {similarityCredits} separate Similarity Only {similarityCredits === 1 ? "credit" : "credits"} available.
+                    {similarityAccount.data?.expiresAt && ` Credits expire ${new Date(similarityAccount.data.expiresAt).toLocaleString()}.`}
+                  </>
+                )
               ) : isPostpaid ? (
                 <>
                   No prepaid credit is required. You currently have {postpaid.unpaid_checks} unpaid
