@@ -230,7 +230,7 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
     }
     const needsSimilarityAccess = useTurnsDetect && (data.checkType === "similarity_only" || overAiLimit);
     const similarityAccount = needsSimilarityAccess
-      ? await admin.from("turnitin_similarity_accounts").select("enabled, available_credits")
+      ? await admin.from("turnitin_similarity_accounts").select("enabled, available_credits, expires_at")
         .eq("user_id", context.userId).maybeSingle()
       : null;
     if (similarityAccount?.error) throw new Error("Could not verify Similarity Only access.");
@@ -240,8 +240,14 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
       overAiLimit,
       similarityAccount?.data?.enabled === true,
     );
-    if (similarityOnly && similarityAccount.data.available_credits < 1) {
-      throw new Error("You do not have an available Similarity Only credit.");
+    if (similarityOnly) {
+      const { expires_at, available_credits } = similarityAccount.data;
+      if (expires_at && Date.parse(expires_at) <= Date.now()) {
+        throw new Error("Your Similarity Only credits have expired.");
+      }
+      if (available_credits < 1) {
+        throw new Error("You do not have an available Similarity Only credit.");
+      }
     }
     const billing = similarityOnly
       ? { billingMode: "prepaid" as const }

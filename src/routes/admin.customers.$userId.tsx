@@ -29,6 +29,7 @@ import {
 import {
   adminChangeTurnitinSimilarityAccount,
   adminGetTurnitinSimilarityAccount,
+  type SimilarityValidity,
 } from "@/lib/turnitin-similarity.functions";
 import { adminGetCustomerCommunicationHistory } from "@/lib/customer-communication.functions";
 import {
@@ -951,9 +952,19 @@ function TurnitinSimilarityCard({ userId }: { userId: string }) {
   const [quantity, setQuantity] = useState(1);
   const [reason, setReason] = useState("");
   const [operationId, setOperationId] = useState<string | null>(null);
+  const [periodChoice, setPeriodChoice] = useState<"keep" | SimilarityValidity["period"]>("keep");
+  const [customExpiry, setCustomExpiry] = useState("");
+  const hasCurrentExpiry = !!account.data?.expiresAt && !account.data.expired;
+  const period = periodChoice === "keep" && !hasCurrentExpiry ? "weekly" : periodChoice;
+  const customDate = new Date(customExpiry);
+  const invalidExpiry = period === "custom" && !(customDate.getTime() > Date.now());
+  const validity: SimilarityValidity | undefined =
+    period === "keep" || invalidExpiry ? undefined :
+      period === "custom" ? { period, expiresAt: customDate.toISOString() } : { period };
   const save = useMutation({
-    mutationFn: (change: { action: "access"; enabled: boolean } |
-      { action: "grant"; quantity: number; reason: string; operationId: string }) =>
+    mutationFn: (change: { action: "access"; enabled: boolean; validity?: SimilarityValidity } |
+      { action: "expiry"; validity: SimilarityValidity } |
+      { action: "grant"; quantity: number; reason: string; operationId: string; validity?: SimilarityValidity }) =>
       adminChangeTurnitinSimilarityAccount({ data: { userId, ...change } }),
     onSuccess: async (_, change) => {
       if (change.action === "grant") {
@@ -962,7 +973,9 @@ function TurnitinSimilarityCard({ userId }: { userId: string }) {
         setOperationId(null);
       }
       await qc.invalidateQueries({ queryKey });
-      toast.success(change.action === "grant" ? "Similarity Only credits added" : "Similarity Only access updated");
+      setPeriodChoice("keep");
+      toast.success(change.action === "grant" ? "Similarity Only credits added" :
+        change.action === "expiry" ? "Similarity Only expiry updated" : "Similarity Only access updated");
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -980,24 +993,70 @@ function TurnitinSimilarityCard({ userId }: { userId: string }) {
         </Button>
       ) : (
         <>
+          <div className="mt-3 grid items-end gap-3 sm:grid-cols-2">
+            <div>
+              <Label htmlFor="similarity-validity">Credit expiry</Label>
+              <select
+                id="similarity-validity"
+                value={period}
+                disabled={save.isPending}
+                onChange={(event) => {
+                  setOperationId(null);
+                  setPeriodChoice(event.target.value as typeof periodChoice);
+                }}
+                className="mt-1 block h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+              >
+                {hasCurrentExpiry && <option value="keep">Keep current expiry</option>}
+                <option value="weekly">Weekly (7 days)</option>
+                <option value="monthly">Monthly (1 calendar month)</option>
+                <option value="custom">Custom date and time</option>
+              </select>
+            </div>
+            {period === "custom" && (
+              <div>
+                <Label htmlFor="similarity-custom-expiry">Expiry date and time (local)</Label>
+                <Input id="similarity-custom-expiry" type="datetime-local" value={customExpiry}
+                  disabled={save.isPending} onChange={(event) => {
+                    setOperationId(null);
+                    setCustomExpiry(event.target.value);
+                  }} />
+              </div>
+            )}
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground">
+            The expiry applies to the entire Similarity Only balance. Weekly and monthly periods start when you save.
+          </p>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <span className="text-sm">
               {account.data.enabled ? "Enabled for this customer" : "Hidden for this customer"}
               {" · "}{account.data.availableCredits} available credits
+              {account.data.expiresAt && (
+                <>{" · "}{account.data.expired ? "Expired " : "Expires "}{new Date(account.data.expiresAt).toLocaleString()}</>
+              )}
             </span>
-            <Button size="sm" variant="outline" disabled={save.isPending}
-              onClick={() => save.mutate({ action: "access", enabled: !account.data.enabled })}>
+            <Button size="sm" variant="outline"
+              disabled={save.isPending || (!account.data.enabled && invalidExpiry)}
+              onClick={() => save.mutate({
+                action: "access", enabled: !account.data.enabled,
+                validity: account.data.enabled ? undefined : validity,
+              })}>
               {account.data.enabled ? "Disable access" : "Enable access"}
             </Button>
+            {account.data.enabled && (
+              <Button size="sm" variant="outline" disabled={save.isPending || !validity}
+                onClick={() => { if (validity) save.mutate({ action: "expiry", validity }); }}>
+                Save expiry
+              </Button>
+            )}
           </div>
           {account.data.enabled && (
             <form className="mt-4 grid items-end gap-3 sm:grid-cols-[8rem_1fr_auto]"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (save.isPending) return;
+                if (save.isPending || invalidExpiry) return;
                 const id = operationId ?? crypto.randomUUID();
                 setOperationId(id);
-                save.mutate({ action: "grant", quantity, reason: reason.trim(), operationId: id });
+                save.mutate({ action: "grant", quantity, reason: reason.trim(), operationId: id, validity });
               }}>
               <div>
                 <Label htmlFor="similarity-credit-quantity">Credits to add</Label>
@@ -1015,7 +1074,7 @@ function TurnitinSimilarityCard({ userId }: { userId: string }) {
                     setReason(event.target.value);
                   }} />
               </div>
-              <Button size="sm" disabled={save.isPending || !Number.isInteger(quantity) ||
+              <Button size="sm" disabled={save.isPending || invalidExpiry || !Number.isInteger(quantity) ||
                 quantity < 1 || quantity > 10000 || reason.trim().length < 3}>
                 Add credits
               </Button>

@@ -249,3 +249,20 @@ test('normal credits cannot pay for Similarity Only', async () => {
     assert.equal(ui.intents.length, 0);
   } finally { await ui.close(); }
 });
+
+test('Overview displays the enabled customer’s separate Similarity Only balance and expiry', async () => {
+  const overview = await mount({
+    view: 'overview',
+    credits: 0,
+    similarityAccount: { enabled: true, availableCredits: 30, expiresAt: '2026-12-19T08:00:00Z', expired: false },
+  });
+  try {
+    const card = document.querySelector('[aria-label="Similarity Only balance"]');
+    assert(card);
+    assert.match(card.textContent, /Similarity Only credits30Expires/);
+  } finally { await overview.close(); }
+  const hidden = await mount({ view: 'overview', similarityAccount: { enabled: false, availableCredits: 0 } });
+  try {
+    assert.equal(document.querySelector('[aria-label="Similarity Only balance"]'), null);
+  } finally { await hidden.close(); }
+});
