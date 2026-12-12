@@ -80,6 +80,7 @@ const intentInput = z.object({
   expectedProvider: uploadProviderSchema.optional(),
   checkType: z.enum(["ai_similarity", "similarity_only"]).default("ai_similarity"),
   wordCount: z.number().int().nonnegative().nullable().optional(),
+  confirmedOverLimit: z.boolean().default(false),
   filename: z.string().trim().min(1).max(255),
   mimeType: z.string().trim().min(1).max(150),
   sizeBytes: z.number().int().min(1).max(MAX_FILE_BYTES),
@@ -228,8 +229,8 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
     if (!useTurnsDetect && (data.wordCount ?? 0) > MAX_WORDS_PER_FILE) {
       throw new Error("Please split the document into parts of 50,000 words or fewer.");
     }
-    const needsSimilarityAccess = useTurnsDetect && (data.checkType === "similarity_only" || overAiLimit);
-    const similarityAccount = needsSimilarityAccess
+    const usesSeparateSimilarityBilling = useTurnsDetect && data.checkType === "similarity_only";
+    const similarityAccount = usesSeparateSimilarityBilling
       ? await admin.from("turnitin_similarity_accounts").select("enabled, available_credits, expires_at")
         .eq("user_id", context.userId).maybeSingle()
       : null;
@@ -239,8 +240,9 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
       data.checkType,
       overAiLimit,
       similarityAccount?.data?.enabled === true,
+      data.confirmedOverLimit,
     );
-    if (similarityOnly) {
+    if (usesSeparateSimilarityBilling && similarityAccount?.data) {
       const { expires_at, available_credits } = similarityAccount.data;
       if (expires_at && Date.parse(expires_at) <= Date.now()) {
         throw new Error("Your Similarity Only credits have expired.");
@@ -249,7 +251,7 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
         throw new Error("You do not have an available Similarity Only credit.");
       }
     }
-    const billing = similarityOnly
+    const billing = usesSeparateSimilarityBilling
       ? { billingMode: "prepaid" as const }
       : await getTurnitinBillingMode(admin, context.userId);
     const balances = useTurnsDetect ? await checkTurnsDetectBalance(admin) : null;
@@ -298,7 +300,8 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
       author_first_name: data.options.authorFirstName?.trim() || null,
       author_last_name: data.options.authorLastName?.trim() || null,
       billing_mode: billing.billingMode,
-      similarity_billing: similarityOnly,
+      similarity_billing: usesSeparateSimilarityBilling,
+      word_count: similarityOnly && !usesSeparateSimilarityBilling ? data.wordCount : null,
       turnsdetect_similarity_version: similarityOnly ? data.options.similarityVersion ?? "new" : null,
     });
     if (jobError) {
