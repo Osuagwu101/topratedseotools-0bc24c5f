@@ -25,7 +25,19 @@ async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 
   const query = ({ queryKey }) => ({ data: queryKey[0] === 'turnitin-workspace' ? (queryKey[1] === 'history' ? { jobs, count: jobs.length } : workspace) : queryKey[0] === 'turnitin-postpaid-invoices' ? { policy } : queryKey[0] === 'turnitin-upload-provider' ? provider : queryKey[0] === 'turnitin-similarity-account' ? similarityAccount : queryKey[0] === 'turnitin-report-preferences' ? DEFAULT_TURNSDETECT_UPLOAD_SETTINGS : undefined, isPending: false });
   const pass = ({ children }) => React.createElement(React.Fragment, null, children);
   const ui = new Proxy({}, { get: (_, name) => name.includes('Content') ? (() => null) : pass });
+  const popoverState = React.createContext(null);
   const modules = {
+    '@/components/ui/popover': {
+      Popover: ({ children }) => {
+        const state = React.useState(false);
+        return React.createElement(popoverState.Provider, { value: state }, children);
+      },
+      PopoverTrigger: ({ children }) => {
+        const [, setOpen] = React.useContext(popoverState);
+        return React.cloneElement(children, { onClick: () => setOpen(open => !open) });
+      },
+      PopoverContent: ({ children }) => React.useContext(popoverState)[0] ? children : null,
+    },
     react: React,
     '@tanstack/react-query': { useQuery: query, useQueryClient: () => queryClient },
     '@tanstack/react-router': { Link: pass },
@@ -301,7 +313,16 @@ test('normally billed long TurnsDetect checks keep the standard history layout',
   const ui = await mount({ view: 'history', jobs: [longJob] });
   try {
     assert.doesNotMatch(document.body.textContent, /Similarity only|Download similarity report/i);
-    assert.equal(document.body.textContent.split('AI report not available because file is over 30,000 words.').length - 1, 2);
+    const message = /AI report not available because file is over 30,000 words\./;
+    const triggers = [...document.querySelectorAll('button[aria-label="Why is the AI report unavailable?"]')];
+    assert.deepEqual(triggers.map(button => button.textContent.trim()), ['*', '*']);
+    assert.doesNotMatch(document.body.textContent, message);
+    for (const trigger of triggers) {
+      await act(async () => trigger.click());
+      assert.match(document.body.textContent, message);
+      await act(async () => trigger.click());
+      assert.doesNotMatch(document.body.textContent, message);
+    }
     const report = [...document.querySelectorAll('button')].find(button => button.textContent === 'Download');
     assert(report);
     await act(async () => report.click());
