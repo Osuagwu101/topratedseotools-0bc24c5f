@@ -1,4 +1,4 @@
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverArrow, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Link } from "@tanstack/react-router";
 import { TurnitinDownloadSlots, MAX_TURNITIN_BATCH_FILES } from "@/lib/turnitin-transfers";
 import { downloadTurnitinFile } from "@/lib/turnitin-file-download";
@@ -2239,12 +2239,19 @@ function LongFileAiUnavailable() {
         <button
           type="button"
           aria-label="Why is the AI report unavailable?"
-          className="inline-flex h-11 w-11 items-center justify-center rounded-md text-lg font-semibold text-muted-foreground hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-md text-lg font-semibold text-muted-foreground hover:bg-muted data-[state=open]:bg-primary/10 data-[state=open]:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
         >
           *
         </button>
       </PopoverTrigger>
-      <PopoverContent aria-label="Why the AI report is unavailable" className="max-w-[calc(100vw-2rem)] p-3 text-sm">
+      <PopoverContent
+        aria-label="Why the AI report is unavailable"
+        side="top"
+        sideOffset={8}
+        collisionPadding={12}
+        className="max-w-[calc(100vw-2rem)] p-3 text-sm"
+      >
+        <PopoverArrow aria-hidden="true" width={12} height={7} className="fill-popover drop-shadow-sm" />
         AI report not available because file is over 30,000 words.
       </PopoverContent>
     </Popover>
