@@ -286,3 +286,26 @@ test('Overview displays the enabled customer’s separate Similarity Only balanc
     assert.equal(document.querySelector('[aria-label="Similarity Only balance"]'), null);
   } finally { await hidden.close(); }
 });
+
+test('normally billed long TurnsDetect checks keep the standard history layout', async () => {
+  const longJob = {
+    ...job(0),
+    upstream_provider: 'turnsdetect',
+    report_format: 'turnitin_similarity',
+    similarity_billing: false,
+    word_count: 30_777,
+    ai_percentage: null,
+    similarity_percentage: 5,
+    reports: job(0).reports.filter(report => report.report_type === 'similarity'),
+  };
+  const ui = await mount({ view: 'history', jobs: [longJob] });
+  try {
+    assert.doesNotMatch(document.body.textContent, /Similarity only|Download similarity report/i);
+    assert.equal(document.body.textContent.split('AI report not available because file is over 30,000 words.').length - 1, 2);
+    const report = [...document.querySelectorAll('button')].find(button => button.textContent === 'Download');
+    assert(report);
+    await act(async () => report.click());
+    assert.equal(ui.downloads[0].id, 'similarity-0');
+    await act(async () => ui.downloads[0].resolve({ url: 'report', filename: 'SI_file-0.pdf' }));
+  } finally { await ui.close(); }
+});
