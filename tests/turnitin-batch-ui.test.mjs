@@ -35,7 +35,12 @@ async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 
     '@/lib/turnitin-ai-score': { shouldShowOriginalityAsteriskPercent: () => false },
     '@/lib/turnitin-transfers': { TurnitinDownloadSlots, MAX_TURNITIN_BATCH_FILES },
     '@/components/ui/dropdown-menu': ui,
-    '@/components/ui/alert-dialog': ui,
+    '@/components/ui/alert-dialog': {
+      AlertDialog: ({ open, children }) => open ? children : null,
+      AlertDialogContent: pass, AlertDialogHeader: pass, AlertDialogTitle: pass,
+      AlertDialogDescription: pass, AlertDialogFooter: pass, AlertDialogCancel: pass,
+      AlertDialogAction: ({ onClick, children }) => React.createElement('button', { onClick }, children),
+    },
     '@/lib/turnitin-jobs.functions': {
       createTurnitinUploadIntent: async ({ data }) => { intents.push(data); return { bucket: 'private', path: data.filename, token: 'test', jobId: data.filename }; },
       submitTurnitinJob: async ({ data }) => { submissions.push(data.jobId); if (data.jobId === failSubmit) throw new Error('Submission pending'); },
@@ -196,11 +201,13 @@ test('TurnsDetect lets customers select Similarity Only before uploading a batch
   } finally { await ui.close(); }
 });
 
-test('Similarity Only requires an enabled account and explicit selection', () => {
+test('Explicit Similarity Only requires access and long-file fallback requires confirmation', () => {
   assert.equal(resolveTurnsDetectSimilarityOnly(true, 'similarity_only', true, true), true);
   assert.equal(resolveTurnsDetectSimilarityOnly(true, 'ai_similarity', false, true), false);
-  assert.throws(() => resolveTurnsDetectSimilarityOnly(true, 'ai_similarity', true, true), /Select Similarity Only/);
-  assert.throws(() => resolveTurnsDetectSimilarityOnly(true, 'ai_similarity', true, false), /split/);
+  assert.throws(() => resolveTurnsDetectSimilarityOnly(true, 'ai_similarity', true, true), /Confirm/);
+  assert.throws(() => resolveTurnsDetectSimilarityOnly(true, 'ai_similarity', true, false), /Confirm/);
+  assert.equal(resolveTurnsDetectSimilarityOnly(true, 'ai_similarity', true, false, true), true);
+  assert.equal(resolveTurnsDetectSimilarityOnly(true, 'ai_similarity', false, false, true), false);
   assert.throws(() => resolveTurnsDetectSimilarityOnly(true, 'similarity_only', false, false), /not enabled/);
   assert.throws(() => resolveTurnsDetectSimilarityOnly(false, 'similarity_only', false, false), /current report provider/);
   assert.equal(resolveTurnsDetectSimilarityOnly(false, 'ai_similarity', true, true), false);
@@ -229,14 +236,27 @@ test('Similarity Only history shows the score and downloads the stored similarit
   } finally { await ui.close(); }
 });
 
-test('TurnsDetect hides Similarity Only by default and does not submit long files as AI checks', async () => {
-  const ui = await mount({ provider: 'turnsdetect', words: 57_000 });
+test('TurnsDetect confirms long files within an ordinary mixed batch', async () => {
+  const ui = await mount({
+    provider: 'turnsdetect', credits: 0, billingMode: 'postpaid', policy: {},
+    words: file => file.name === 'file-0.pdf' ? 30_000 : 57_000,
+  });
   try {
     assert.equal(document.querySelector('input[value="similarity_only"]'), null);
-    await ui.select(files(1));
-    assert(ui.run().disabled);
-    assert.match(document.body.textContent, /Please split the document/);
+    await ui.select(files(2));
+    assert(!ui.run().disabled);
+    await act(async () => ui.run().click());
+    assert.match(document.body.textContent, /counts as a successful check/);
     assert.equal(ui.intents.length, 0);
+    const confirm = [...document.querySelectorAll('button')].find(
+      button => button.textContent === 'Continue without AI report',
+    );
+    assert(confirm);
+    await act(async () => confirm.click());
+    assert.equal(ui.submissions.length, 2);
+    assert.deepEqual(ui.intents.map(intent => [intent.checkType, intent.wordCount, intent.confirmedOverLimit]), [
+      ['ai_similarity', 30_000, true], ['ai_similarity', 57_000, true],
+    ]);
   } finally { await ui.close(); }
 });
 
