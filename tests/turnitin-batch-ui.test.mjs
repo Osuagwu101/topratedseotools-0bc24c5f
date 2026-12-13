@@ -36,7 +36,10 @@ async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 
         const [, setOpen] = React.useContext(popoverState);
         return React.cloneElement(children, { onClick: () => setOpen(open => !open) });
       },
-      PopoverContent: ({ children }) => React.useContext(popoverState)[0] ? children : null,
+      PopoverContent: ({ children, side }) => React.useContext(popoverState)[0]
+        ? React.createElement('div', { 'data-preferred-side': side }, children)
+        : null,
+      PopoverArrow: () => React.createElement('span', { 'data-popover-arrow': '' }),
     },
     react: React,
     '@tanstack/react-query': { useQuery: query, useQueryClient: () => queryClient },
@@ -320,6 +323,7 @@ test('normally billed long TurnsDetect checks keep the standard history layout',
     for (const trigger of triggers) {
       await act(async () => trigger.click());
       assert.match(document.body.textContent, message);
+      assert(document.querySelector('[data-preferred-side="top"] [data-popover-arrow]'));
       await act(async () => trigger.click());
       assert.doesNotMatch(document.body.textContent, message);
     }
