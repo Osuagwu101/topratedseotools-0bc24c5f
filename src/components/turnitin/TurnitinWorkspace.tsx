@@ -1573,7 +1573,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
           ) ? (
             <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs leading-5 text-amber-700">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              Documents over 30,000 words receive a similarity report only. The normal charge applies to each accepted document.
+              AI reports are unavailable for documents over 30,000 words. The normal charge applies to each accepted document.
             </p>
           ) : null}
 
@@ -1853,8 +1853,8 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
               <AlertDialogHeader>
                 <AlertDialogTitle>No AI report for this document</AlertDialogTitle>
                 <AlertDialogDescription>
-                  Documents over 30,000 words will receive a similarity report only.
-                  A completed similarity report counts as a successful check.
+                  AI reports are unavailable for documents over 30,000 words.
+                  A completed report counts as a successful check.
                   Each accepted document still uses one check at the normal price
                   {isPostpaid ? " on your Postpaid account" : " (1 credit)"}.
                 </AlertDialogDescription>
@@ -2204,7 +2204,7 @@ function HistoryDownloadMenu({ job, downloadingReport, onDownload, downloadingOr
   onDownloadOriginal: (jobId: string) => void;
 }) {
   const pending = downloadingOriginal === job.id || job.reports.some(r => downloadingReport.has(r.id));
-  const similarityOnly = isTurnsDetectSimilarityOnly(job);
+  const separateSimilarityCheck = isTurnsDetectSimilarityOnly(job) && job.similarity_billing !== false;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -2219,8 +2219,8 @@ function HistoryDownloadMenu({ job, downloadingReport, onDownload, downloadingOr
           <Download /> Download original submission
         </DropdownMenuItem>
         {!job.source_storage_path ? <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">Original file no longer available</DropdownMenuLabel> : null}
-        {!similarityOnly && <DropdownMenuSeparator />}
-        {!similarityOnly && (["similarity", "ai"] as const).map(type => {
+        {!separateSimilarityCheck && <DropdownMenuSeparator />}
+        {!separateSimilarityCheck && (["similarity", "ai"] as const).map(type => {
           const report = reportFor(job, type);
           return <DropdownMenuItem key={type} disabled={report?.status !== "available" || downloadingReport.has(report?.id ?? "")} onSelect={() => { if (report) onDownload(report); }}>
             {downloadingReport.has(report?.id ?? "") ? <LoaderCircle className="animate-spin" /> : <Download />} Download {type === "ai" ? "AI" : "Similarity"} report
@@ -2245,6 +2245,8 @@ function HistoryRow({
 }) {
   const similarity = reportFor(job, "similarity");
   const similarityOnly = isTurnsDetectSimilarityOnly(job);
+  const longFileFallback = similarityOnly && job.similarity_billing === false;
+  const separateSimilarityCheck = similarityOnly && !longFileFallback;
   const ai = similarityOnly ? undefined : reportFor(job, "ai");
   const canRetry = job.status === "uploading" &&
     (job.billing_mode === "postpaid" || job.credit_state === "reserved") &&
@@ -2262,13 +2264,15 @@ function HistoryRow({
       <td className="px-2 py-3">
         <div className="flex flex-col items-start gap-1.5">
           <Score value={job.similarity_percentage} />
-          <ReportButton report={similarity} label={similarityOnly ? "Download similarity report" : "Download"} downloadingReport={downloadingReport} onDownload={onDownload} />
+          <ReportButton report={similarity} label={separateSimilarityCheck ? "Download similarity report" : "Download"} downloadingReport={downloadingReport} onDownload={onDownload} />
         </div>
       </td>
       <td className="px-2 py-3">
-        {similarityOnly ? <span className="text-xs text-muted-foreground">Similarity only</span> : (
+        {separateSimilarityCheck ? <span className="text-xs text-muted-foreground">Similarity only</span> : (
           <div className="flex flex-col items-start gap-1.5">
-            <Score
+            {longFileFallback ? (
+              <span className="text-xs text-muted-foreground">AI report not available because file is over 30,000 words.</span>
+            ) : <Score
               value={job.ai_percentage}
               unavailable={job.ai_unavailable_reason}
               asterisk={shouldShowOriginalityAsteriskPercent({
@@ -2277,7 +2281,7 @@ function HistoryRow({
                 jobStatus: job.status,
                 aiReportAvailable: ai?.status === "available",
               })}
-            />
+            />}
             <ReportButton report={ai} label="Download" downloadingReport={downloadingReport} onDownload={onDownload} />
           </div>
         )}
@@ -2333,6 +2337,8 @@ function HistoryCard({
 }) {
   const similarity = reportFor(job, "similarity");
   const similarityOnly = isTurnsDetectSimilarityOnly(job);
+  const longFileFallback = similarityOnly && job.similarity_billing === false;
+  const separateSimilarityCheck = similarityOnly && !longFileFallback;
   const ai = similarityOnly ? undefined : reportFor(job, "ai");
   const canRetry = job.status === "uploading" &&
     (job.billing_mode === "postpaid" || job.credit_state === "reserved") &&
@@ -2359,16 +2365,18 @@ function HistoryCard({
           ) : null}
         </div>
       </div>
-      <div className={`mt-3 grid ${similarityOnly ? "grid-cols-1" : "grid-cols-2"} gap-3 rounded-xl bg-turnitin-violet-soft/40 p-3 text-sm`}>
+      <div className={`mt-3 grid ${separateSimilarityCheck ? "grid-cols-1" : "grid-cols-2"} gap-3 rounded-xl bg-turnitin-violet-soft/40 p-3 text-sm`}>
         <div className="flex flex-col items-start gap-1.5">
-          <div className="text-[11px] uppercase text-muted-foreground">{similarityOnly ? "Similarity only" : "Similarity"}</div>
+          <div className="text-[11px] uppercase text-muted-foreground">{separateSimilarityCheck ? "Similarity only" : "Similarity"}</div>
           <Score value={job.similarity_percentage} />
-          <ReportButton report={similarity} label={similarityOnly ? "Download similarity report" : "Download"} downloadingReport={downloadingReport} onDownload={onDownload} />
+          <ReportButton report={similarity} label={separateSimilarityCheck ? "Download similarity report" : "Download"} downloadingReport={downloadingReport} onDownload={onDownload} />
         </div>
-        {!similarityOnly && (
+        {!separateSimilarityCheck && (
           <div className="flex flex-col items-start gap-1.5">
             <div className="text-[11px] uppercase text-muted-foreground">AI</div>
-            <Score
+            {longFileFallback ? (
+              <span className="text-xs text-muted-foreground">AI report not available because file is over 30,000 words.</span>
+            ) : <Score
               value={job.ai_percentage}
               unavailable={job.ai_unavailable_reason}
               asterisk={shouldShowOriginalityAsteriskPercent({
@@ -2377,7 +2385,7 @@ function HistoryCard({
                 jobStatus: job.status,
                 aiReportAvailable: ai?.status === "available",
               })}
-            />
+            />}
             <ReportButton report={ai} label="Download" downloadingReport={downloadingReport} onDownload={onDownload} />
           </div>
         )}
