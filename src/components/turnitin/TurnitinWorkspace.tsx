@@ -1,3 +1,4 @@
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Link } from "@tanstack/react-router";
 import { TurnitinDownloadSlots, MAX_TURNITIN_BATCH_FILES } from "@/lib/turnitin-transfers";
 import { downloadTurnitinFile } from "@/lib/turnitin-file-download";
@@ -2231,6 +2232,25 @@ function HistoryDownloadMenu({ job, downloadingReport, onDownload, downloadingOr
   );
 }
 
+function LongFileAiUnavailable() {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label="Why is the AI report unavailable?"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-md text-lg font-semibold text-muted-foreground hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+        >
+          *
+        </button>
+      </PopoverTrigger>
+      <PopoverContent aria-label="Why the AI report is unavailable" className="max-w-[calc(100vw-2rem)] p-3 text-sm">
+        AI report not available because file is over 30,000 words.
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function HistoryRow({
   job, downloadingReport, onDownload, downloadingOriginal, onDownloadOriginal, retryingJob, onRetry, onDelete,
 }: {
@@ -2271,7 +2291,7 @@ function HistoryRow({
         {separateSimilarityCheck ? <span className="text-xs text-muted-foreground">Similarity only</span> : (
           <div className="flex flex-col items-start gap-1.5">
             {longFileFallback ? (
-              <span className="text-xs text-muted-foreground">AI report not available because file is over 30,000 words.</span>
+              <LongFileAiUnavailable />
             ) : <Score
               value={job.ai_percentage}
               unavailable={job.ai_unavailable_reason}
@@ -2375,7 +2395,7 @@ function HistoryCard({
           <div className="flex flex-col items-start gap-1.5">
             <div className="text-[11px] uppercase text-muted-foreground">AI</div>
             {longFileFallback ? (
-              <span className="text-xs text-muted-foreground">AI report not available because file is over 30,000 words.</span>
+              <LongFileAiUnavailable />
             ) : <Score
               value={job.ai_percentage}
               unavailable={job.ai_unavailable_reason}
