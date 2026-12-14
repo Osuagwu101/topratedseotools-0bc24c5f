@@ -232,3 +232,22 @@ export const adminRevokeChatGptProject = createServerFn({ method: "POST" })
     });
     return { ok: true };
   });
+
+export const adminGetChatGptWorkMode = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    await assertAdmin(context);
+    const { readChatGptWorkModeEnabled } = await import("./chatgpt-work-mode.server");
+    return { enabled: await readChatGptWorkModeEnabled() };
+  });
+
+export const adminSetChatGptWorkMode = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => z.object({ enabled: z.boolean() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const admin = await assertAdmin(context);
+    const { data: setting, error } = await admin.from("chatgpt_work_mode_setting")
+      .update({ enabled: data.enabled }).eq("id", true).select("enabled").single();
+    if (error) throw new Error("Could not save the ChatGPT Work Mode setting.");
+    return { enabled: setting.enabled as boolean };
+  });
