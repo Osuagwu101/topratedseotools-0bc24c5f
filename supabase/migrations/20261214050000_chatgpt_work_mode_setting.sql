@@ -1,6 +1,6 @@
 create table public.chatgpt_work_mode_setting (
   id boolean primary key default true check (id),
-  enabled boolean not null default true
+  enabled boolean not null default false
 );
 
 alter table public.chatgpt_work_mode_setting enable row level security;
