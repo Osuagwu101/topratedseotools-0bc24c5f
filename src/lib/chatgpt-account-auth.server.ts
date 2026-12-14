@@ -1,7 +1,7 @@
 import {createHash} from "node:crypto";
 import type {ChatGptProviderAccount} from "./chatgpt-account-policy";
 /** ChatGPT could not renew this saved login; only a fresh sign-in fixes it. */
-export class ChatGptLoginExpiredError extends Error{constructor(){super("The saved ChatGPT login has expired. Save a fresh session for this account.");}}
+export class ChatGptLoginExpiredError extends Error{reason:string;constructor(reason="expired"){super("The saved ChatGPT login has expired. Save a fresh session for this account.");this.reason=String(reason).replace(/[^A-Za-z0-9_.: -]/g,"").slice(0,60)||"expired";}}
 /**
  * ChatGPT still answers /api/auth/session for an expired login, but with
  * error "RefreshAccessTokenError" and an access token past its expiry. Every
@@ -29,7 +29,7 @@ export async function chatGptAccountSession(account:ChatGptProviderAccount,snaps
  if(!response.ok||!(response.headers.get("content-type")??"").includes("json"))throw Error("Assigned ChatGPT account requires an Admin refresh.");
  const data=await response.json();
  if(typeof data?.accessToken!=="string"||!data.accessToken||/[\r\n]/.test(data.accessToken))throw Error("Assigned ChatGPT account has no valid access token.");
- if(chatGptSessionIsExpired(data))throw new ChatGptLoginExpiredError();
+ if(chatGptSessionIsExpired(data))throw new ChatGptLoginExpiredError(typeof data?.error==="string"&&data.error?data.error:typeof data?.accessToken!=="string"?"no_access_token":"access_token_past_expiry");
  const identity=typeof data?.user?.id==='string' && data.user.id ? createHash('sha256').update('chatgpt-user:'+data.user.id).digest('hex') : null;
  const result={token:data.accessToken,identity,until:Date.now()+15000};
  if(tokens.size>20)tokens.clear();tokens.set(key,result);
