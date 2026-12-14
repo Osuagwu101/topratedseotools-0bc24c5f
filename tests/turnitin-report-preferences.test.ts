@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { deepStrictEqual } from "node:assert";
+import { deepStrictEqual, rejects } from "node:assert";
 import { createContext, runInContext } from "node:vm";
 import { readTurnsDetectBalance, submitTurnsDetectDocument } from "../src/lib/turnsdetect-jobs.server";
 import { encryptTurnsDetectSession } from "../src/lib/turnsdetect-token-session.server";
@@ -93,8 +93,15 @@ try {
       }),
     }),
   };
-  globalThis.fetch = Object.assign(async (url: Parameters<typeof fetch>[0]) => {
+  const accountResponses: (Response | Error)[] = [];
+  let accountRequests = 0;
+  globalThis.fetch = Object.assign(async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
     if (String(url) === "https://turnsdetect.com/auth/me") {
+      accountRequests++;
+      deepStrictEqual(init?.redirect, "manual");
+      const next = accountResponses.shift();
+      if (next instanceof Error) throw next;
+      if (next) return next;
       return Response.json({ ai_plag_credits: 146, similarity_credits: 0 });
     }
     deepStrictEqual(String(url), "http://127.0.0.1:9238/json/version");
@@ -102,6 +109,15 @@ try {
   }, { preconnect: originalFetch.preconnect });
 
   deepStrictEqual(await readTurnsDetectBalance(admin), { aiPlagCredits: 146, similarityCredits: 0 });
+  accountResponses.push(new DOMException("Timed out", "TimeoutError"));
+  deepStrictEqual(await readTurnsDetectBalance(admin), { aiPlagCredits: 146, similarityCredits: 0 });
+  deepStrictEqual(accountRequests, 3);
+  accountResponses.push(new Response(null, { status: 503 }));
+  deepStrictEqual(await readTurnsDetectBalance(admin), { aiPlagCredits: 146, similarityCredits: 0 });
+  deepStrictEqual(accountRequests, 5);
+  accountResponses.push(new Response(null, { status: 401 }));
+  await rejects(readTurnsDetectBalance(admin), /TurnsDetect rejected the session/);
+  deepStrictEqual(accountRequests, 6);
   for (const [reportView, exclude, similarityOnly, version] of [
     ["sources", true, false, undefined],
     ["match_groups", false, false, undefined],
