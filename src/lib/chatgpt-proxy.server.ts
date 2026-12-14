@@ -1663,7 +1663,14 @@ export async function handleChatGPTProxyRequest(request: Request) {
       rewritten=rewritten.replace(/<head([^>]*)>/i,m=>m+script+(durable?historyBootstrap(proxyBase):''));
       if (proxySession.diagnostic_session_id) rewritten = rewritten.replace(/<\/body>/i, DIAGNOSTIC_NOTICE + '</body>');
     }
-    if (isChatGptOrigin && contentType.includes("text/html")) rewritten = applyChatGptBootstrapPolicy(rewritten, workModeEnabled);
+    if (isChatGptOrigin && contentType.includes("text/html")) {
+      rewritten = applyChatGptBootstrapPolicy(rewritten, workModeEnabled);
+      if (!workModeEnabled) {
+        // Keep the Chat control and hide the adjacent Work control, including after hydration.
+        const style = '<style>[role="group"][aria-label="Composer mode"]:has(>button+button){grid-template-columns:minmax(0,1fr);width:auto}[role="group"][aria-label="Composer mode"]>button+button{display:none!important}</style>';
+        rewritten = rewritten.replace(/<head([^>]*)>/i, (head) => head + style);
+      }
+    }
     // Remove Astra models and the Extra high / Max levels from model lists.
     if (isChatGptOrigin && contentType.includes("application/json") && target.pathname.startsWith("/backend-api/") &&
         !/^\/backend-api\/(?:f\/)?conversations?(?:\/|$)/.test(target.pathname)) {
