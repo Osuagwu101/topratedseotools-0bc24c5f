@@ -1,3 +1,5 @@
+import { CHATGPT_WORK_MODE_DISABLED, isChatGptWorkModeRequest } from "./chatgpt-work-mode";
+import { readChatGptWorkModeEnabled } from "./chatgpt-work-mode.server";
 import { fetchWithNetworkRetry, networkErrorCode } from "./chatgpt-upstream-retry";
 import {
   CHATGPT_PROTOCOL_HEADERS, ChatGptPrivacyPayloadError, chatGptPrivacyCsp,
@@ -1150,6 +1152,18 @@ export async function handleChatGPTProxyRequest(request: Request) {
     /json|text/i.test(request.headers.get("content-type") ?? "")
       ? new TextDecoder().decode(body)
       : null;
+  const workModeEnabled = isChatGptOrigin
+    ? await readChatGptWorkModeEnabled().catch(() => false)
+    : true;
+  if (!workModeEnabled) {
+    let payload;
+    if (body && /json/i.test(request.headers.get("content-type") ?? "")) {
+      try { payload = JSON.parse(bodyText ?? new TextDecoder().decode(body)); } catch { /* invalid JSON */ }
+    }
+    if (isChatGptWorkModeRequest(target, payload)) {
+      return jsonResponse({ detail: CHATGPT_WORK_MODE_DISABLED }, 403);
+    }
+  }
   const addressedHistoryId = isChatGptOrigin ? (conversationIdFromApiPath(target.pathname) ?? conversationIdFromDocumentPath(target.pathname) ?? conversationIdFromBody(bodyText)) : null;
   let savedHistory: any = null;
   if(durable && addressedHistoryId) {
@@ -1645,11 +1659,11 @@ export async function handleChatGPTProxyRequest(request: Request) {
       rewritten=rewritten.replace(/<head([^>]*)>/i,m=>m+script+(durable?historyBootstrap(proxyBase):''));
       if (proxySession.diagnostic_session_id) rewritten = rewritten.replace(/<\/body>/i, DIAGNOSTIC_NOTICE + '</body>');
     }
-    if (isChatGptOrigin && contentType.includes("text/html")) rewritten = applyChatGptBootstrapPolicy(rewritten);
+    if (isChatGptOrigin && contentType.includes("text/html")) rewritten = applyChatGptBootstrapPolicy(rewritten, workModeEnabled);
     // Remove Astra models and the Extra high / Max levels from model lists.
     if (isChatGptOrigin && contentType.includes("application/json") && target.pathname.startsWith("/backend-api/") &&
         !/^\/backend-api\/(?:f\/)?conversations?(?:\/|$)/.test(target.pathname)) {
-      try { rewritten = JSON.stringify(applyChatGptWriterModelPolicy(JSON.parse(rewritten))); } catch { /* not JSON: leave untouched */ }
+      try { rewritten = JSON.stringify(applyChatGptWriterModelPolicy(JSON.parse(rewritten), 0, workModeEnabled)); } catch { /* not JSON: leave untouched */ }
     }
     if (isChatGptOrigin && ownedIds && !storeAsset) {
       if (contentType.includes("text/html")) {
