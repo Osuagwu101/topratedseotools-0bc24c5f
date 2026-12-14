@@ -1,4 +1,5 @@
 import {strict as assert} from "node:assert";
+import { isChatGptWorkModeRequest } from "../src/lib/chatgpt-work-mode";
 import {applyChatGptBootstrapPolicy,isDisabledChatGptModel,isDisabledChatGptEffort,applyChatGptWriterModelPolicy,requestUsesDisabledChatGptModel,clampChatGptRequestEffort,isRetiredChatGptModel,downgradeRetiredChatGptRequestModel} from "../src/lib/chatgpt-model-policy";
 for(const m of ["gpt-6-2-astra","gpt-6-astra","GPT-6.2 Astra","GPT-6 Astra","gpt-7-astra"])assert(isDisabledChatGptModel(m),m);
 for(const m of ["gpt-6-1-sol","gpt-6-1-terra","gpt-6-luna","GPT-6.1 Sol","astronaut","Disastrous"])assert(!isDisabledChatGptModel(m),m);
@@ -75,3 +76,19 @@ const rq:any={model:"gpt-6.2-sol-wm",settings:{model:"gpt-6-2-sol"}};
 assert(downgradeRetiredChatGptRequestModel(rq));assert.equal(rq.model,"gpt-6.1-sol-wm");assert.equal(rq.settings.model,"gpt-6-1-sol");
 assert(!downgradeRetiredChatGptRequestModel({model:"gpt-6.1-sol-wm"}));
 console.log("chatgpt model policy ok");
+
+const workModeModels = {
+  work_mode_enabled: true,
+  models: [{ slug: "gpt-6.1-sol-wm" }, { slug: "gpt-6.1-sol" }],
+};
+assert.deepEqual(applyChatGptWriterModelPolicy(workModeModels, 0, false), {
+  work_mode_enabled: false,
+  models: [{ slug: "gpt-6.1-sol" }],
+});
+assert.deepEqual(applyChatGptWriterModelPolicy(workModeModels), workModeModels);
+assert(isChatGptWorkModeRequest(new URL("https://chatgpt.com/work")));
+assert(isChatGptWorkModeRequest(new URL("https://chatgpt.com/?mode=work")));
+const conversationUrl = new URL("https://chatgpt.com/backend-api/f/conversation");
+assert(isChatGptWorkModeRequest(conversationUrl, { model: "gpt-6.1-sol-wm" }));
+assert(isChatGptWorkModeRequest(conversationUrl, { conversation_mode: { kind: "work" } }));
+assert(!isChatGptWorkModeRequest(conversationUrl, { model: "gpt-6.1-sol", messages: [{ content: "work mode" }] }));
