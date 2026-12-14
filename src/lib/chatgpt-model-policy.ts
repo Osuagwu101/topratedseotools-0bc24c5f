@@ -1,3 +1,5 @@
+import { isChatGptWorkModeModel } from "./chatgpt-work-mode";
+
 /*
  * ChatGPT OneClick model policy (pure, no I/O).
  *
@@ -61,16 +63,27 @@ function isAstraModelEntry(entry: any): boolean {
 }
 
 /** Rewrites a ChatGPT JSON response for writers. */
-export function applyChatGptWriterModelPolicy(value: any, depth = 0): any {
+export function applyChatGptWriterModelPolicy(value: any, depth = 0, workModeEnabled = true): any {
   if (depth > 40 || !value || typeof value !== "object") return value;
   if (Array.isArray(value)) {
     // Drop disabled entries first, while their raw values are still visible.
-    let kept = value.filter((v) => !isAstraModelEntry(v));
+    let kept = value.filter((v) => !isAstraModelEntry(v) && (
+      workModeEnabled || !(isChatGptWorkModeModel(v) ||
+        (v && typeof v === "object" && MODEL_NAME_KEYS.some(key => isChatGptWorkModeModel(v[key]))))
+    ));
     if (isLevelList(kept)) kept = kept.filter((v) => !levelValues(v).some(isDisabledChatGptEffort));
-    return kept.map((v) => applyChatGptWriterModelPolicy(v, depth + 1));
+    return kept.map((v) => applyChatGptWriterModelPolicy(v, depth + 1, workModeEnabled));
   }
   const out: any = {};
   for (const [key, item] of Object.entries(value)) {
+    if (!workModeEnabled) {
+      if (/^(?:work_mode_enabled|enable_work_mode|can_use_work_mode|supports_work_mode)$/i.test(key) && typeof item === "boolean") {
+        out[key] = false;
+        continue;
+      }
+      if (/^(?:default_model_slug|default_model|selected_model_slug)$/.test(key) && isChatGptWorkModeModel(item)) continue;
+      if (isChatGptWorkModeModel(key)) continue;
+    }
     if (isAstraKey(key)) continue; // e.g. a map keyed by "gpt-6-astra"
     // The default model must never be a retired one: use the previous generation instead.
     if (/^(?:default_model_slug|default_model|selected_model_slug)$/.test(key) && isRetiredChatGptModel(item)) { out[key] = toReplacementModel(item as string); continue; }
@@ -79,20 +92,21 @@ export function applyChatGptWriterModelPolicy(value: any, depth = 0): any {
       out[key] = applyChatGptWriterModelPolicy(
         item.map((e: any) => (e && typeof e === "object" && isRetiredChatGptModel(e.model_slug) ? { ...e, model_slug: toReplacementModel(e.model_slug) } : e)),
         depth + 1,
+        workModeEnabled,
       );
       continue;
     }
     // Never auto-upgrade writers onto a hidden model.
     if (key === "model_upgrades" && item && typeof item === "object" && !Array.isArray(item)) {
-      out[key] = Object.fromEntries(Object.entries(item as Record<string, unknown>).filter(([k, v]) => !isHiddenModel(k) && !isHiddenModel(v)));
+      out[key] = Object.fromEntries(Object.entries(item as Record<string, unknown>).filter(([k, v]) => !isHiddenModel(k) && !isHiddenModel(v) && (workModeEnabled || (!isChatGptWorkModeModel(k) && !isChatGptWorkModeModel(v)))));
       continue;
     }
     if (EFFORT_VALUE_KEYS.test(key) && isDisabledChatGptEffort(item)) out[key] = CHATGPT_WRITER_MAX_EFFORT;
     else if (typeof item === "boolean" && /xhigh|extra_?high/i.test(key)) out[key] = false;
-    else if (typeof item === "string" && STRINGIFIED_CONFIG.test(item) && /^\s*[\[{]/.test(item)) {
+    else if (typeof item === "string" && (STRINGIFIED_CONFIG.test(item) || (!workModeEnabled && /work.?mode|[-_]wm\b/i.test(item))) && /^\s*[\[{]/.test(item)) {
       // Settings blobs are sometimes JSON stored inside a string.
-      try { out[key] = JSON.stringify(applyChatGptWriterModelPolicy(JSON.parse(item), depth + 1)); } catch { out[key] = item; }
-    } else out[key] = applyChatGptWriterModelPolicy(item, depth + 1);
+      try { out[key] = JSON.stringify(applyChatGptWriterModelPolicy(JSON.parse(item), depth + 1, workModeEnabled)); } catch { out[key] = item; }
+    } else out[key] = applyChatGptWriterModelPolicy(item, depth + 1, workModeEnabled);
   }
   return out;
 }
@@ -104,12 +118,12 @@ const STRINGIFIED_CONFIG = /astra|xhigh|extra.?high|reasoning_effort|thinking_ef
  * <script id="client-bootstrap" type="application/json">. Apply the same
  * policy to that block so Astra and the top levels are gone before the page loads.
  */
-export function applyChatGptBootstrapPolicy(html: string): string {
+export function applyChatGptBootstrapPolicy(html: string, workModeEnabled = true): string {
   return html.replace(
     /(<script\b[^>]*\bid=["']client-bootstrap["'][^>]*>)([\s\S]*?)(<\/script>)/i,
     (whole, open: string, body: string, close: string) => {
       try {
-        const policy = JSON.stringify(applyChatGptWriterModelPolicy(JSON.parse(body))).replace(/</g, "\\u003c");
+        const policy = JSON.stringify(applyChatGptWriterModelPolicy(JSON.parse(body), 0, workModeEnabled)).replace(/</g, "\\u003c");
         return open + policy + close;
       } catch {
         return whole; // not parseable: leave the page untouched

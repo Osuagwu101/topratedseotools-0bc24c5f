@@ -1,3 +1,4 @@
+import { ChatGptWorkModeCard } from "@/components/admin/ChatGptWorkModeCard";
 import { JenniSessionCard } from "@/components/admin/JenniSessionCard";
 import {ToolWorkspaceSetupCard} from "@/components/admin/ToolWorkspaceSetupCard";
 import {GrammarlyAccountsCard} from "@/components/admin/GrammarlyAccountsCard";
@@ -329,7 +330,10 @@ function AdminToolPage() {
             <QuillBotSessionTab />
           )}
           {tab === "session" && tool.slug === "chatgpt" && (
-            <ChatGptAccountsCard />
+            <div className="space-y-4">
+              <ChatGptWorkModeCard />
+              <ChatGptAccountsCard />
+            </div>
           )}
           {tab === "session" && tool.slug === "stealthwriter" && (
             <StealthWriterSessionTab />
