@@ -30,18 +30,33 @@ export function decryptTurnsDetectSession(payload: string) {
 }
 
 export async function verifyTurnsDetectSession(token: string) {
-  const response = await fetch(accountUrl, {
+  const requestAccount = () => fetch(accountUrl, {
     headers: { Accept: "application/json", ...turnsDetectAuthHeaders(token) },
-    redirect: "error",
+    redirect: "manual",
     cache: "no-store",
-    signal: AbortSignal.timeout(8000),
-  }).catch(() => null);
+    signal: AbortSignal.timeout(8_000),
+  }).catch((error: unknown) => {
+    const cause = error instanceof Error ? error.cause : null;
+    const code = cause && typeof cause === "object" && "code" in cause ? cause.code : null;
+    console.warn("TurnsDetect session verification request failed", {
+      name: error instanceof DOMException ? error.name : "NetworkError",
+      code: typeof code === "string" && /^[A-Z][A-Z0-9_]{1,63}$/.test(code) ? code : null,
+    });
+    return null;
+  });
+  let response = await requestAccount();
+  if (!response || [500, 502, 503, 504].includes(response.status)) {
+    await response?.body?.cancel().catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    response = await requestAccount();
+  }
   if (!response) throw new Error("Could not reach TurnsDetect to verify the session.");
   if (response.status === 401 || response.status === 403) {
     await response.body?.cancel();
     throw new Error("TurnsDetect rejected the session. Sign in again and copy the current vt_session cookie value.");
   }
   if (!response.ok) {
+    console.warn("TurnsDetect session verification returned an unexpected HTTP status", response.status);
     await response.body?.cancel();
     throw new Error("TurnsDetect could not verify the session right now.");
   }
