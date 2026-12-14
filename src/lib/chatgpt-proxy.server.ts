@@ -1,4 +1,4 @@
-import { CHATGPT_WORK_MODE_DISABLED, isChatGptWorkModeRequest } from "./chatgpt-work-mode";
+import { isChatGptWorkModeRequest, routeToRegularChatGpt } from "./chatgpt-work-mode";
 import { readChatGptWorkModeEnabled } from "./chatgpt-work-mode.server";
 import { fetchWithNetworkRetry, networkErrorCode } from "./chatgpt-upstream-retry";
 import {
@@ -1160,8 +1160,12 @@ export async function handleChatGPTProxyRequest(request: Request) {
     if (body && /json/i.test(request.headers.get("content-type") ?? "")) {
       try { payload = JSON.parse(bodyText ?? new TextDecoder().decode(body)); } catch { /* invalid JSON */ }
     }
+    if (routeToRegularChatGpt(target, payload)) {
+      bodyText = JSON.stringify(payload);
+      body = new TextEncoder().encode(bodyText).buffer;
+    }
     if (isChatGptWorkModeRequest(target, payload)) {
-      return jsonResponse({ detail: CHATGPT_WORK_MODE_DISABLED }, 403);
+      return new Response(null, { status: 404, headers: standardHeaders() });
     }
   }
   const addressedHistoryId = isChatGptOrigin ? (conversationIdFromApiPath(target.pathname) ?? conversationIdFromDocumentPath(target.pathname) ?? conversationIdFromBody(bodyText)) : null;
