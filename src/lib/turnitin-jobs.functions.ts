@@ -194,9 +194,15 @@ async function getActiveTurnitinUploadProvider(admin: Awaited<ReturnType<typeof 
   return uploadProviderSchema.parse(data.provider);
 }
 
+function requiresTurnitinProviderChoice(email: unknown) {
+  return typeof email === "string" && email.toLowerCase() === "viralliam3@gmail.com";
+}
+
 export const getMyTurnitinUploadProvider = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async () => getActiveTurnitinUploadProvider(await adminClient()));
+  .handler(async ({ context }) => requiresTurnitinProviderChoice(context.claims.email)
+    ? null
+    : getActiveTurnitinUploadProvider(await adminClient()));
 
 export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -211,7 +217,9 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
 
     // Fail before reserving a prepaid credit or opening a Postpaid job when the provider session is stale
     // or the prepaid master account has no upstream slots.
-    const provider = await getActiveTurnitinUploadProvider(admin);
+    const requiresChoice = requiresTurnitinProviderChoice(context.claims.email);
+    const provider = requiresChoice ? data.expectedProvider : await getActiveTurnitinUploadProvider(admin);
+    if (!provider) throw new Error("Select an upstream provider before submitting.");
     if (data.expectedProvider && data.expectedProvider !== provider) {
       throw new Error("The report provider changed. Review the updated report settings before submitting again.");
     }
