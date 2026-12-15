@@ -201,8 +201,8 @@ function requiresTurnitinProviderChoice(email: unknown) {
 export const getMyTurnitinUploadProvider = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => requiresTurnitinProviderChoice(context.claims.email)
-    ? null
-    : getActiveTurnitinUploadProvider(await adminClient()));
+    ? { mode: "manual" as const }
+    : { mode: "default" as const, provider: await getActiveTurnitinUploadProvider(await adminClient()) });
 
 export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
