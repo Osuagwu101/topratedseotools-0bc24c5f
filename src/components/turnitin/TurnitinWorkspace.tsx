@@ -230,13 +230,22 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   const canConfigureUpload = isAuthenticated && (view === "submit" || view === "all");
   const uploadProvider = useQuery({
     queryKey: ["turnitin-upload-provider"],
-    queryFn: getMyTurnitinUploadProvider,
-    enabled: canConfigureUpload,
-    refetchOnMount: "always",
+    queryFn: async ({ signal }) => {
+      const response = await getMyTurnitinUploadProvider({
+        signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+      });
+      if (response?.mode !== "manual" && response?.mode !== "default") {
+        throw new Error("Turnitin routing settings are unavailable.");
+      }
+      return response;
+    },
+    enabled: isAuthenticated,
+    staleTime: 30_000,
+    retry: false,
   });
   const [selectedProvider, setSelectedProvider] = useState<"originality_report" | "turnsdetect">();
-  const requiresProviderChoice = uploadProvider.data === null;
-  const provider = requiresProviderChoice ? selectedProvider : uploadProvider.data;
+  const requiresProviderChoice = uploadProvider.data?.mode === "manual";
+  const provider = uploadProvider.data?.mode === "default" ? uploadProvider.data.provider : selectedProvider;
   const usesTurnsDetect = provider === "turnsdetect";
   const showSimilarityBalance = view === "all" || view === "overview";
   const similarityAccount = useQuery({
@@ -253,7 +262,10 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   const uploadSettingsReady = !!provider && settingsProvider === provider && !uploadProvider.isError;
   const reportPreferences = useQuery({
     queryKey: ["turnitin-report-preferences"],
-    queryFn: getMyTurnitinReportPreferences,
+    queryFn: ({ signal }) => getMyTurnitinReportPreferences({
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    }),
+    retry: false,
     enabled: canConfigureUpload && provider === "originality_report",
     staleTime: 60_000,
   });
