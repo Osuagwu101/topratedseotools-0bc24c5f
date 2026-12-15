@@ -22,7 +22,7 @@ async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 
   const intents = [], uploads = [], submissions = [], cancellations = [], downloads = [];
   const workspace = { foundationReady: true, account: { billing_mode: billingMode }, summary: { available_credits: credits, reserved_credits: 0 }, jobs: [], postpaid: { outstanding_ngn: 0 } };
   const queryClient = { invalidateQueries: async () => {} };
-  const query = ({ queryKey }) => ({ data: queryKey[0] === 'turnitin-workspace' ? (queryKey[1] === 'history' ? { jobs, count: jobs.length } : workspace) : queryKey[0] === 'turnitin-postpaid-invoices' ? { policy } : queryKey[0] === 'turnitin-upload-provider' ? provider : queryKey[0] === 'turnitin-similarity-account' ? similarityAccount : queryKey[0] === 'turnitin-report-preferences' ? DEFAULT_TURNSDETECT_UPLOAD_SETTINGS : undefined, isPending: false });
+  const query = ({ queryKey }) => ({ data: queryKey[0] === 'turnitin-workspace' ? (queryKey[1] === 'history' ? { jobs, count: jobs.length } : workspace) : queryKey[0] === 'turnitin-postpaid-invoices' ? { policy } : queryKey[0] === 'turnitin-upload-provider' ? (provider === null ? { mode: 'manual' } : { mode: 'default', provider }) : queryKey[0] === 'turnitin-similarity-account' ? similarityAccount : queryKey[0] === 'turnitin-report-preferences' ? DEFAULT_TURNSDETECT_UPLOAD_SETTINGS : undefined, isPending: false });
   const pass = ({ children }) => React.createElement(React.Fragment, null, children);
   const ui = new Proxy({}, { get: (_, name) => name.includes('Content') ? (() => null) : pass });
   const popoverState = React.createContext(null);
