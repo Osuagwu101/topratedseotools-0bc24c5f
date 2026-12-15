@@ -234,7 +234,9 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
     enabled: canConfigureUpload,
     refetchOnMount: "always",
   });
-  const provider = uploadProvider.data;
+  const [selectedProvider, setSelectedProvider] = useState<"originality_report" | "turnsdetect">();
+  const requiresProviderChoice = uploadProvider.data === null;
+  const provider = requiresProviderChoice ? selectedProvider : uploadProvider.data;
   const usesTurnsDetect = provider === "turnsdetect";
   const showSimilarityBalance = view === "all" || view === "overview";
   const similarityAccount = useQuery({
@@ -710,6 +712,10 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   };
 
   const executeChecks = async (confirmedOverLimit = false) => {
+    if (requiresProviderChoice && !provider) {
+      setSubmitError("Select an upstream provider before submitting.");
+      return;
+    }
     if (!uploadSettingsReady || !provider) {
       setSubmitError("Report settings could not be loaded. Try again before submitting.");
       return;
@@ -868,6 +874,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
       else { wordCountPromise.current = null; setWordCount({ status: "idle", words: null }); }
       setSubmitError(errors.join(" ") + " Review check history before retrying any uploaded document.");
     }
+    if (requiresProviderChoice) setSelectedProvider(undefined);
     if (accepted) setSubmitMessage(`${accepted} document${accepted === 1 ? "" : "s"} accepted. Processing continues automatically; you can remain on this page.`);
     if (!errors.length) onSubmitSuccess?.();
   };
@@ -1418,6 +1425,30 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
             </div>
           </div>
 
+          {requiresProviderChoice && (
+            <div className="mt-4">
+              <label htmlFor="turnitin-upstream-provider" className="text-sm font-semibold">Upstream provider</label>
+              <select
+                id="turnitin-upstream-provider"
+                required
+                disabled={submitting || overLimitConfirmOpen}
+                value={selectedProvider ?? ""}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setSelectedProvider(value === "originality_report" || value === "turnsdetect" ? value : undefined);
+                  setSettingsProvider(undefined);
+                  setCheckType("ai_similarity");
+                  setSubmitError(null);
+                }}
+                className="mt-1.5 block w-full rounded-lg border border-input bg-background px-3 py-2 text-sm"
+              >
+                <option value="">None · select a provider</option>
+                <option value="originality_report">Originality.report</option>
+                <option value="turnsdetect">TurnsDetect</option>
+              </select>
+            </div>
+          )}
+
           {similaritySelectionUnavailable && (
             <p role="alert" className="mt-3 text-sm text-destructive">
               Similarity Only is unavailable.{" "}
@@ -1630,7 +1661,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
             </div>
           </div>
 
-          {!uploadSettingsReady && (
+          {!uploadSettingsReady && (!requiresProviderChoice || provider) && (
             <p role="status" className="mt-5 text-sm text-muted-foreground">
               {uploadProvider.isError || (provider === "originality_report" && reportPreferences.isError) ? (
                 <>

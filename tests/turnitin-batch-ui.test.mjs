@@ -334,3 +334,30 @@ test('normally billed long TurnsDetect checks keep the standard history layout',
     await act(async () => ui.downloads[0].resolve({ url: 'report', filename: 'SI_file-0.pdf' }));
   } finally { await ui.close(); }
 });
+
+test('manual upstream selection starts at None and resets after each batch', async () => {
+  const ui = await mount({ provider: null });
+  try {
+    const picker = document.querySelector('#turnitin-upstream-provider');
+    assert.equal(picker.value, '');
+    await ui.select(files(1));
+    assert(ui.run().disabled);
+    assert.equal(ui.intents.length, 0);
+    await act(async () => {
+      picker.value = 'turnsdetect';
+      picker.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    assert(!ui.run().disabled);
+    await act(async () => ui.run().click());
+    assert.equal(ui.intents[0].expectedProvider, 'turnsdetect');
+    assert.equal(picker.value, '');
+    await ui.select(files(1));
+    assert(ui.run().disabled);
+    await act(async () => {
+      picker.value = 'originality_report';
+      picker.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await act(async () => ui.run().click());
+    assert.equal(ui.intents[1].expectedProvider, 'originality_report');
+  } finally { await ui.close(); }
+});
