@@ -24,6 +24,9 @@ import {
   claudeRoutePolicy,
   rewriteClaudeBody,
   claudeBootstrapScript,
+  claudeChatNavigationScript,
+  CLAUDE_NEW_CHAT_PATH,
+  isClaudeCodeLanding,
   claudeCookieHeader,
 } from "@/lib/claude-proxy-policy";
 export {
@@ -312,7 +315,7 @@ async function exchangeTicket(request: Request, ticket: string) {
   if (error || !activated)
     return plain(503, "Claude is temporarily unavailable. Please try again.");
   const h = new Headers({
-    Location: "/new",
+    Location: CLAUDE_NEW_CHAT_PATH,
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
   });
@@ -621,6 +624,13 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
       const [usage, userLabel] = await Promise.all([getClaudeUsage(userId), getStealthWriterUserLabel(userId)]);
       return json(200, { ...usage, user_label: userLabel, account_label: session.provider_account_key === "account_2" ? "Account 2" : "Account 1" });
     }
+    if (["GET", "HEAD"].includes(request.method) && isClaudeCodeLanding(url.pathname) &&
+        !url.searchParams.has("_rsc") && !request.headers.has("rsc")) {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: CLAUDE_NEW_CHAT_PATH, "Cache-Control": "no-store" },
+      });
+    }
     const shared = false;
     const browser=claudeBrowserTransportEnabled();
     const route = browser ? claudeBrowserRoutePolicy(request.method, url.pathname) : claudeRoutePolicy(request.method, url.pathname);
@@ -881,7 +891,7 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
       // client sets __SHELL_EARLY__.visits and the new-chat route renders nothing. The API calls behind
       // the page are signed in, so drop the marker and let the app run in signed-in mode.
       text = text.replace(/\sdata-ion-no-sidebar=(["'])visit\1/gi, "");
-      text = text.replace(/<head([^>]*)>/i, (m) => m + writerBootstrap(writer+":"+account+":"+snapshot.generation) + claudeBootstrapScript());
+      text = text.replace(/<head([^>]*)>/i, (m) => m + writerBootstrap(writer+":"+account+":"+snapshot.generation) + claudeBootstrapScript() + claudeChatNavigationScript());
     }
     return new Response(rewriteClaudeBody(text, url.origin), {
       status: upstream.status,
