@@ -17,3 +17,29 @@ assert.equal(out.email_address,"");assert.equal(out.email,"");assert.equal(out.p
 assert.equal(out.settings.notification_email,"");assert.equal(out.settings.theme,"dark");assert.equal(out.memberships[0].email,"");assert.equal(out.memberships[0].role,"user");
 assert.equal(out.uuid,"u");assert.equal(out.flag,true);assert(!JSON.stringify(out).includes("owner@example.com"));
 console.log("Claude new-page route and profile checks passed.");
+
+const { runInNewContext } = await import("node:vm");
+const { claudeChatNavigationScript, isClaudeCodeLanding } = await import("../src/lib/claude-proxy-policy");
+const navigations: string[] = [];
+const history = {
+  pushState(_state: unknown, _title: string, url: string) { navigations.push("push:" + url); },
+  replaceState(_state: unknown, _title: string, url: string) { navigations.push("replace-state:" + url); },
+};
+runInNewContext(claudeChatNavigationScript().replace(/^<script>|<\/script>$/g, ""), {
+  history, URL, addEventListener() {}, document: { addEventListener() {} },
+  location: {
+    origin: "https://claude.topratedseotools.com",
+    href: "https://claude.topratedseotools.com/new",
+    assign(path: string) { navigations.push("assign:" + path); },
+    replace(path: string) { navigations.push("replace:" + path); },
+  },
+});
+assert(isClaudeCodeLanding("/code"));
+assert(isClaudeCodeLanding("/code/"));
+assert(!isClaudeCodeLanding("/code/sessions"));
+assert.equal(claudeRoutePolicy("GET", "/code"), null, "Code is never proxied upstream");
+history.pushState(null, "", "/code?from=header");
+history.replaceState(null, "", "/code/");
+history.pushState(null, "", "/new");
+history.pushState(null, "", "/chat/" + ORG);
+assert.deepEqual(navigations, ["assign:/new", "replace:/new", "push:/new", "push:/chat/" + ORG]);
