@@ -127,6 +127,49 @@ export function rewriteClaudeBody(text: string, origin: string) {
       origin.replaceAll("/", "\\/"),
     );
 }
+export const CLAUDE_NEW_CHAT_PATH = "/new";
+
+export function isClaudeCodeLanding(pathname: string): boolean {
+  return pathname === "/code" || pathname === "/code/";
+}
+
+export function claudeChatNavigationScript() {
+  return `<script>(() => {
+    const isCodeLanding = (path) => (${isClaudeCodeLanding.toString()})(path);
+    const newChat = ${JSON.stringify(CLAUDE_NEW_CHAT_PATH)};
+    function goesToCode(value) {
+      if (value == null) return false;
+      try {
+        const url = new URL(value, location.href);
+        return url.origin === location.origin && isCodeLanding(url.pathname);
+      } catch { return false; }
+    }
+    document.addEventListener("click", (event) => {
+      const link = event.target instanceof Element && event.target.closest("a[href]");
+      if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey ||
+          event.ctrlKey || event.shiftKey || event.altKey ||
+          (link.target && link.target !== "_self") || !goesToCode(link.href)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      location.assign(newChat);
+    }, true);
+    for (const method of ["pushState", "replaceState"]) {
+      const original = history[method];
+      history[method] = function (state, title, url) {
+        if (goesToCode(url)) {
+          if (method === "replaceState") location.replace(newChat);
+          else location.assign(newChat);
+          return;
+        }
+        return original.apply(this, arguments);
+      };
+    }
+    addEventListener("popstate", () => {
+      if (isCodeLanding(location.pathname)) location.replace(newChat);
+    });
+  })();</script>`;
+}
+
 export function claudeBootstrapScript() {
   return `<script>(function(){var F=window.fetch;function map(u){var t=new URL(String(u),location.href);if(t.origin==="https://claude.ai")return location.origin+t.pathname+t.search+t.hash;return u}window.fetch=function(i,n){if(typeof i==="string"||i instanceof URL)i=map(i);else if(i&&i.url){var u=map(i.url);if(u!==i.url)i=new Request(u,i)}return F.call(this,i,n)};var X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=map(u);return X.apply(this,arguments)};var S=window.WebSocket;if(S){var P=function(u,p){var t=new URL(String(u),location.href);if(t.host==="claude.ai"||t.host==="www.claude.ai")u=(location.protocol==="https:"?"wss://":"ws://")+location.host+t.pathname+t.search;return p===undefined?new S(u):new S(u,p)};P.prototype=S.prototype;P.CONNECTING=0;P.OPEN=1;P.CLOSING=2;P.CLOSED=3;window.WebSocket=P}})();</script>`;
 }
