@@ -45,11 +45,16 @@ try{
  process.env.CLAUDE_SHARED_BROWSER_TRANSPORT="false";const isolated=await handle(req());assert.equal(isolated.status,200);await isolated.body?.cancel();
  const invalid=new Request(origin+path,{method:"POST",headers:{"Content-Type":"application/connect+proto",Origin:origin,Cookie:"trst_claude_proxy="+"a".repeat(43)+"; trst_claude_device="+"f".repeat(32)},body:new Uint8Array([0,0,0,0,3,255,0,128])});assert.equal((await handle(invalid)).status,403);
  const field=(n:number,text:string)=>{const b=new TextEncoder().encode(text);return [n*8+2,b.length,...b];};
- const header=field(2,conversation),action=[...field(1,"cccccccc-cccc-4ccc-8ccc-cccccccccccc"),...field(2,"dddddddd-dddd-4ddd-8ddd-dddddddddddd"),...field(3,"hello")];
+ const sessionMarker=field(1,"sess_PrivateBrowserMarker");
+ const header=[10,sessionMarker.length,...sessionMarker,...field(2,conversation)],action=[...field(1,"cccccccc-cccc-4ccc-8ccc-cccccccccccc"),...field(2,"dddddddd-dddd-4ddd-8ddd-dddddddddddd"),...field(3,"hello"),...field(12,"Africa/Lagos"),...field(13,"en-GB")];
  const write=new Request(origin+"/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction",{method:"POST",headers:{"Content-Type":"application/proto",Origin:origin,"x-organization-uuid":org,Cookie:"trst_claude_proxy="+"a".repeat(43)+"; trst_claude_device="+"f".repeat(32)},body:new Uint8Array([10,header.length,...header,18,action.length,...action])});
  // Dec 2026: Claude's web app sends messages over RPC. A text send to the writer's own chat goes upstream and counts toward the daily limit.
  const beforeWrite=calls;const sent=await handle(write);assert.equal(sent.status,200);await sent.body?.cancel();assert.equal(calls,beforeWrite+1);assert.equal(reserved.length,1);
  // The same message cannot be counted twice under a different key, and a writer at the daily limit is stopped before Claude is called.
+ const outboundRpc = Buffer.from(JSON.parse(last.init.body).bodyBase64, "base64");
+ assert(outboundRpc.includes(Buffer.from("hello")));
+ for (const metadata of ["PrivateBrowserMarker", "Africa/Lagos", "en-GB"])
+   assert(!outboundRpc.includes(Buffer.from(metadata)), metadata);
  quotaAllowed=false;const beforeLimit=calls;assert.equal((await handle(new Request(write.url,{method:"POST",headers:write.headers,body:new Uint8Array([10,header.length,...header,18,action.length,...action])}))).status,429);assert.equal(calls,beforeLimit);quotaAllowed=true;
  // Fable/Opus are refused before Claude is called and before anything is counted.
  const opusModel=[58,...field(2,"claude-opus-5-5").slice(0,0),...(()=>{const m=field(2,"claude-opus-5-5");return [m.length,...m];})()];

@@ -61,14 +61,16 @@ export function isChatGptVerificationPath(pathname: string): boolean {
  * Metadata alongside message.content is still reviewed.
  */
 const CONTENT_ROOTS = new Set(["content", "prompt", "input", "instructions", "arguments", "text"]);
-export function sanitizeChatGptMetadata(value: unknown): unknown {
+export function sanitizeChatGptMetadata(
+  value: unknown, isPrivateKey = isPrivateChatGptMetadataKey,
+): unknown {
   const visit = (node: unknown, depth: number): unknown => {
     if (depth > 100) throw new ChatGptPrivacyPayloadError();
     if (Array.isArray(node)) return node.map(item => visit(item, depth + 1));
     if (!node || typeof node !== "object") return node;
     const out: Record<string, unknown> = Object.create(null);
     for (const [key, item] of Object.entries(node)) {
-      if (isPrivateChatGptMetadataKey(key)) continue;
+      if (isPrivateKey(key)) continue;
       out[key] = CONTENT_ROOTS.has(key) ? item : visit(item, depth + 1);
     }
     return out;

@@ -115,6 +115,8 @@ let active = true,
   access = true,
   settings = true,
   upstreamCalls = 0;
+let lastUpstreamUrl = "";
+let lastUpstreamBody: any;
 let lastUpstreamHeaders = new Headers();
 const encryptedState = encryptClaudeSession(JSON.stringify(state), key);
 process.env.CLAUDE_SESSION_ENCRYPTION_KEY = key;
@@ -203,7 +205,15 @@ let uploadResponse: any = { file_uuid: "new-upload-file-0001", file_name: "repor
 globalThis.fetch = (async (input: any, init: any) => {
   upstreamCalls++;
   lastUpstreamHeaders = new Headers(init.headers);
+  lastUpstreamUrl = String(input);
+  lastUpstreamBody = init.body;
   const path = new URL(String(input)).pathname;
+  if (path === "/new") return new Response(
+    '<head data-ion-no-sidebar="visit"><link rel="preconnect" href="https://example.test"><script src="https://assets-proxy.anthropic.com/main.js"></script></head>',
+    { headers: { "content-type": "text/html" } },
+  );
+  if (String(input) === "https://assets-proxy.anthropic.com/main.js")
+    return new Response("export {};", { headers: { "content-type": "application/javascript" } });
   if (/\/(?:upload|upload-file)$/.test(path))
     return new Response(JSON.stringify(uploadResponse), { headers: { "content-type": "application/json" } });
   if (path === "/api/frame/artifacts")
@@ -274,10 +284,49 @@ try {
   assert.equal((await handle(crossSite)).status, 403);
   assert.equal((await handle(request(base,"POST",JSON.stringify({uuid:other})))).status,404);
   assert.equal((await handle(request(base,"POST",JSON.stringify({uuid:"bad"})))).status,400);
+  assert.equal((await handle(request("/edge-api/telemetry", "POST", "{}"))).status, 403);
+  assert.equal((await handle(request("/__trst/assets/telemetry"))).status, 404);
   assert.equal(upstreamCalls, 0, "forbidden requests must never contact Claude");
+
+  const shell = await handle(request("/new"));
+  assert.equal(shell.status, 200);
+  assert.match(shell.headers.get("content-security-policy") ?? "", /connect-src 'self' wss:\/\/claude.topratedseotools.com/);
+  assert.equal(shell.headers.get("clear-site-data"), '"storage"');
+  assert.match(shell.headers.get("set-cookie") ?? "", /trst_claude_storage=[\da-f]+; Path=\/; Secure; HttpOnly/);
+  const html = await shell.text();
+  assert(!html.includes("data-ion-no-sidebar"));
+  assert(!html.includes("writer-a"));
+  assert(!html.includes('rel="preconnect"'));
+  assert(html.includes(origin + "/__trst/assets/main.js"));
+  const assetRequest = request("/__trst/assets/main.js?device_id=private-device");
+  assetRequest.headers.set("User-Agent", "private-agent");
+  const asset = await handle(assetRequest);
+  assert.equal(asset.status, 200);
+  assert.equal(lastUpstreamUrl, "https://assets-proxy.anthropic.com/main.js");
+  assert.deepEqual([...lastUpstreamHeaders], []);
+  assert.match(asset.headers.get("content-security-policy") ?? "", /connect-src 'self'/);
+  assert.equal(await asset.text(), "export {};");
+  // Browser and writer metadata must disappear from the actual outbound request.
+  const privacyRequest = request(
+    `${base}/${mine}/completion?device_id=private-device&email=private-email&ignored=private-unknown&tree=True`,
+    "POST",
+    JSON.stringify({ prompt: "Keep this prompt", timezone: "Africa/Lagos", nested: {
+      writer_email: "private-email", deviceFingerprint: "private-device", supported: true,
+    } }),
+  );
+  privacyRequest.headers.set("User-Agent", "private-browser");
+  privacyRequest.headers.set("Referer", origin + "/new?ticket=private-ticket");
+  assert.equal((await handle(privacyRequest)).status, 200);
+  assert.equal(new URL(lastUpstreamUrl).search, "?tree=True");
+  assert(!lastUpstreamHeaders.has("user-agent"));
+  assert.equal(lastUpstreamHeaders.get("referer"), "https://claude.ai/new");
+  assert.deepEqual(JSON.parse(lastUpstreamBody).nested, { supported: true });
+  assert.equal(JSON.parse(lastUpstreamBody).timezone, undefined);
+  assert.equal(JSON.parse(lastUpstreamBody).prompt, "Keep this prompt");
   // Writer uploads a file in their own chat; ownership is recorded from the provider response.
   const form = new FormData();
   form.append("file", new Blob(["hello"], { type: "text/plain" }), "report.txt");
+  form.append("device_id", "private-device");
   const upload = new Request(`${origin}/api/organizations/${org}/conversations/${mine}/wiggle/upload-file`, {
     method: "POST",
     headers: { Cookie: `trst_claude_proxy=${"a".repeat(43)}`, Origin: origin },
@@ -285,6 +334,11 @@ try {
   });
   const uploaded = await handle(upload);
   assert.equal(uploaded.status, 200);
+  const sentForm = await new Response(lastUpstreamBody, { headers: lastUpstreamHeaders }).formData();
+  assert.equal(sentForm.get("device_id"), null);
+  const sentFile = sentForm.get("file") as File;
+  assert.equal(sentFile.name, "report.txt");
+  assert.equal(await sentFile.text(), "hello");
   assert(fileOwners.some((f) => f.file_id === "new-upload-file-0001" && f.user_id === "writer-a" && f.conversation_id === mine));
   // A provider id already owned by someone else is never handed to this writer.
   uploadResponse = { file_uuid: "someone-elses-file" };

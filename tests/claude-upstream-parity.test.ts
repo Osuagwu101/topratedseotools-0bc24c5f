@@ -23,22 +23,23 @@ const request = new Request(origin + "/api/organizations", {
     Cookie: "trst_claude_proxy=writer-secret",
     Authorization: "Bearer top-rated-secret",
     "X-Forwarded-For": "private-network",
+    "x-device-id": "private-device",
+    "anthropic-device-id": "private-anthropic-device",
+    "sec-fetch-site": "same-site",
+    "x-organization-uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     Host: "attacker.test",
     "anthropic-client-version": "test-version",
   },
 });
 const h = headers(request, "sessionKey=vault-value");
 assert.equal(h.get("cookie"), "sessionKey=vault-value");
-assert.equal(h.get("user-agent"), "client-user-agent");
-assert.equal(h.get("accept-language"), "en-GB");
-assert.equal(h.get("sec-ch-ua"), "actual-client-value");
+assert.equal(h.get("accept-language"), "en-US,en;q=0.9");
+assert.equal(h.get("x-organization-uuid"), "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
 assert.equal(h.get("anthropic-client-version"), "test-version");
 assert.equal(h.get("origin"), "https://claude.ai");
-assert.equal(
-  h.get("referer"),
-  "https://claude.ai/chat/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa?view=chat",
-);
-for (const name of ["authorization", "host", "x-forwarded-for"]) assert.equal(h.get(name), null);
+assert.equal(h.get("referer"), "https://claude.ai/new");
+for (const name of ["authorization", "host", "x-forwarded-for", "user-agent", "sec-ch-ua",
+  "sec-fetch-site", "x-device-id", "anthropic-device-id"]) assert.equal(h.get(name), null);
 for (const referer of [
   "https://attacker.test/new",
   origin + "/__trst/enter?ticket=private",

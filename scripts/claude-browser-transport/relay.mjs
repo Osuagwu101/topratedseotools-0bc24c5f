@@ -253,7 +253,8 @@ class BrowserConnection {
       const send=(event)=>${BINDING}(JSON.stringify({id,...event}));
       const controller=new AbortController();trstRelayControllers.set(id,controller);
       try {
-        const response=await fetch(input.url,{method:input.method,headers:input.headers,body:input.bodyBase64?Uint8Array.from(atob(input.bodyBase64),v=>v.charCodeAt(0)):input.body,credentials:'include',redirect:'follow',cache:'no-store',signal:controller.signal});
+        const response=await fetch(input.url,{method:input.method,headers:input.headers,body:input.bodyBase64?Uint8Array.from(atob(input.bodyBase64),v=>v.charCodeAt(0)):input.body,credentials:'include',redirect:'manual',referrerPolicy:'no-referrer',cache:'no-store',signal:controller.signal});
+        if(response.type==='opaqueredirect')throw Error('session');
         const final=new URL(response.url);if(final.origin!==${JSON.stringify(ORIGIN)}||/^\\/(login|logout)(\\/|$)/.test(final.pathname))throw Error('session');
         send({kind:'meta',status:response.status,path:final.pathname,headers:Object.fromEntries(response.headers)});
         if(response.body){const reader=response.body.getReader();let seq=0;while(true){const {done,value}=await reader.read();if(done)break;let raw='';for(let i=0;i<value.length;i++)raw+=String.fromCharCode(value[i]);const n=seq++;await new Promise(resolve=>{trstRelayAcks.set(id+':'+n,resolve);send({kind:'chunk',seq:n,data:btoa(raw)});});}}

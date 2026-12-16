@@ -1,4 +1,5 @@
 /* Pure policy for the Claude proxy. Unknown API routes fail closed. */
+import { CLAUDE_ASSET_ORIGIN, CLAUDE_ASSET_PREFIX } from "./claude-privacy-policy";
 import type { ClaudeSessionState } from "./claude-session.server";
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 export type ClaudeRoute = {
@@ -120,7 +121,10 @@ export function claudeCookieHeader(state: ClaudeSessionState, pathname = "/") {
     .join("; ");
 }
 export function rewriteClaudeBody(text: string, origin: string) {
+  const assetBase = origin + CLAUDE_ASSET_PREFIX.slice(0, -1);
   return text
+    .replace(/(?:https?:)?\/\/assets-proxy\.anthropic\.com(?=[/"\x27\s?#]|$)/gi, assetBase)
+    .replace(/https:\\\/\\\/assets-proxy\.anthropic\.com(?=\\\/|["\x27\s?#]|$)/gi, assetBase.replaceAll("/", "\\/"))
     .replace(/https:\/\/(?:www\.)?claude\.ai(?=[/"'\s?#]|$)/gi, origin)
     .replace(
       /https:\\\/\\\/(?:www\.)?claude\.ai(?=\\\/|["'\s?#]|$)/gi,
@@ -171,7 +175,41 @@ export function claudeChatNavigationScript() {
 }
 
 export function claudeBootstrapScript() {
-  return `<script>(function(){var F=window.fetch;function map(u){var t=new URL(String(u),location.href);if(t.origin==="https://claude.ai")return location.origin+t.pathname+t.search+t.hash;return u}window.fetch=function(i,n){if(typeof i==="string"||i instanceof URL)i=map(i);else if(i&&i.url){var u=map(i.url);if(u!==i.url)i=new Request(u,i)}return F.call(this,i,n)};var X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=map(u);return X.apply(this,arguments)};var S=window.WebSocket;if(S){var P=function(u,p){var t=new URL(String(u),location.href);if(t.host==="claude.ai"||t.host==="www.claude.ai")u=(location.protocol==="https:"?"wss://":"ws://")+location.host+t.pathname+t.search;return p===undefined?new S(u):new S(u,p)};P.prototype=S.prototype;P.CONNECTING=0;P.OPEN=1;P.CLOSING=2;P.CLOSED=3;window.WebSocket=P}})();</script>`;
+  return `<script>(() => {
+    const assetOrigin = ${JSON.stringify(CLAUDE_ASSET_ORIGIN)};
+    const assetPrefix = ${JSON.stringify(CLAUDE_ASSET_PREFIX)};
+    function map(input) {
+      const url = new URL(String(input), location.href);
+      if (url.origin === assetOrigin) return location.origin + assetPrefix + url.pathname.slice(1);
+      if (url.origin === "https://claude.ai" || url.origin === "https://www.claude.ai")
+        return location.origin + url.pathname + url.search + url.hash;
+      return input;
+    }
+    const fetch = window.fetch;
+    window.fetch = function(input, options) {
+      if (typeof input === "string" || input instanceof URL) input = map(input);
+      else if (input && input.url) {
+        const url = map(input.url);
+        if (url !== input.url) input = new Request(url, input);
+      }
+      return fetch.call(this, input, options);
+    };
+    const open = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function(method, url) {
+      arguments[1] = map(url);
+      return open.apply(this, arguments);
+    };
+    const Socket = window.WebSocket;
+    if (Socket) window.WebSocket = class extends Socket {
+      constructor(input, protocols) {
+        const url = new URL(String(input), location.href);
+        if ((url.hostname === "claude.ai" || url.hostname === "www.claude.ai") &&
+            (url.protocol === "wss:" || url.protocol === "https:") && !url.port)
+          input = "wss://" + location.host + url.pathname + url.search;
+        super(input, protocols);
+      }
+    };
+  })();</script>`;
 }
 export function claudeResponseContainsSecret(text: string, state: ClaudeSessionState) {
   return state.cookies.some(
