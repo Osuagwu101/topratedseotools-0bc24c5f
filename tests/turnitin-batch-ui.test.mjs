@@ -302,11 +302,13 @@ test('Overview displays the enabled customer’s separate Similarity Only balanc
   } finally { await hidden.close(); }
 });
 
-test('normally billed long TurnsDetect checks keep the standard history layout', async () => {
+for (const reportFormat of ['turnitin_similarity', null]) {
+test(`normally billed long TurnsDetect checks show an asterisk with report format ${reportFormat}`, async () => {
   const longJob = {
     ...job(0),
     upstream_provider: 'turnsdetect',
-    report_format: 'turnitin_similarity',
+    report_format: reportFormat,
+    ai_unavailable_reason: reportFormat === null ? 'AI writing detection is unavailable for documents over 30,000 words.' : null,
     similarity_billing: false,
     word_count: 30_777,
     ai_percentage: null,
@@ -334,6 +336,8 @@ test('normally billed long TurnsDetect checks keep the standard history layout',
     await act(async () => ui.downloads[0].resolve({ url: 'report', filename: 'SI_file-0.pdf' }));
   } finally { await ui.close(); }
 });
+
+}
 
 test('manual upstream selection starts at None and resets after each batch', async () => {
   const ui = await mount({ provider: null });
