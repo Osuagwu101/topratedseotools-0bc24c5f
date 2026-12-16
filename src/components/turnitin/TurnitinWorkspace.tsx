@@ -2318,6 +2318,9 @@ function HistoryRow({
   const longFileFallback = similarityOnly && job.similarity_billing === false;
   const separateSimilarityCheck = similarityOnly && !longFileFallback;
   const ai = similarityOnly ? undefined : reportFor(job, "ai");
+  const showLongFileAiNotice = longFileFallback ||
+    (!separateSimilarityCheck && job.ai_percentage == null && ai?.status !== "available" &&
+      job.ai_unavailable_reason === "AI writing detection is unavailable for documents over 30,000 words.");
   const canRetry = job.status === "uploading" &&
     (job.billing_mode === "postpaid" || job.credit_state === "reserved") &&
     !!job.upstream_last_error;
@@ -2340,7 +2343,7 @@ function HistoryRow({
       <td className="px-2 py-3">
         {separateSimilarityCheck ? <span className="text-xs text-muted-foreground">Similarity only</span> : (
           <div className="flex flex-col items-start gap-1.5">
-            {longFileFallback ? (
+            {showLongFileAiNotice ? (
               <LongFileAiUnavailable />
             ) : <Score
               value={job.ai_percentage}
@@ -2410,6 +2413,9 @@ function HistoryCard({
   const longFileFallback = similarityOnly && job.similarity_billing === false;
   const separateSimilarityCheck = similarityOnly && !longFileFallback;
   const ai = similarityOnly ? undefined : reportFor(job, "ai");
+  const showLongFileAiNotice = longFileFallback ||
+    (!separateSimilarityCheck && job.ai_percentage == null && ai?.status !== "available" &&
+      job.ai_unavailable_reason === "AI writing detection is unavailable for documents over 30,000 words.");
   const canRetry = job.status === "uploading" &&
     (job.billing_mode === "postpaid" || job.credit_state === "reserved") &&
     !!job.upstream_last_error;
@@ -2444,7 +2450,7 @@ function HistoryCard({
         {!separateSimilarityCheck && (
           <div className="flex flex-col items-start gap-1.5">
             <div className="text-[11px] uppercase text-muted-foreground">AI</div>
-            {longFileFallback ? (
+            {showLongFileAiNotice ? (
               <LongFileAiUnavailable />
             ) : <Score
               value={job.ai_percentage}
