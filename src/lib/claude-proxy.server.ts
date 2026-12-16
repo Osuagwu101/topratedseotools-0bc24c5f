@@ -1,9 +1,12 @@
+import {
+  CLAUDE_ASSET_PREFIX, claudePrivacyCsp, claudeProviderQuery, claudeStaticAssetTarget,
+  isClaudeStaticAssetType, sanitizeClaudeForm, sanitizeClaudeMetadata,
+} from "./claude-privacy-policy";
 import {oneClickDevices} from "./oneclick-devices.server";
-import { getStealthWriterUserLabel } from "./stealthwriter-controls.server";
 import { validateClaudeToolApproval } from "./claude-tool-approval-policy";
 import {assignedClaudeAccount,requireClaudeAccount} from "./claude-accounts.server";
 import {claudeSessionMatchesAccount,type ClaudeProviderAccountKey} from "./claude-account-policy";
-import {inspectClaudeWriterRpc,describeClaudeRpcShape,sanitizeClaudeBootstrap,sanitizeClaudeAccountProfile,filterClaudeWriterHistory,claudeWriterReferences,claudeUploadedFileIds,isolateClaudeWriterPayload,withoutBlockedConnectors,withoutBlockedConnectorEvents,BLOCKED_CONNECTOR_RE,blockedConnectorIds,filterClaudeArtifactList,requestUsesBlockedConnector} from "@/lib/claude-writer-policy";
+import {inspectClaudeWriterRpc,claudePrivateRpcBody,describeClaudeRpcShape,sanitizeClaudeBootstrap,sanitizeClaudeAccountProfile,filterClaudeWriterHistory,claudeWriterReferences,claudeUploadedFileIds,isolateClaudeWriterPayload,withoutBlockedConnectors,withoutBlockedConnectorEvents,BLOCKED_CONNECTOR_RE,blockedConnectorIds,filterClaudeArtifactList,requestUsesBlockedConnector} from "@/lib/claude-writer-policy";
 import {getClaudeUsage,reserveClaudeMessage,releaseClaudeMessage} from "@/lib/claude-controls.server";
 import {fetchClaudeProvider,claudeSharedBrowserTransport,claudeBrowserTransportEnabled} from "@/lib/claude-browser-fetch.server";
 import {claudeBrowserRoutePolicy} from "@/lib/claude-browser-route-policy";
@@ -42,6 +45,7 @@ const TOOL_SLUG = "claude";
 const HANDOFF_TTL_SECONDS = 60;
 const SESSION_HOURS = 12;
 const MAX_REQUEST_BYTES = 25 * 1024 * 1024;
+const CLAUDE_STORAGE_COOKIE = "trst_claude_storage";
 export function claudeProxyPublicOrigin() {
   try {
     const u = new URL(String(process.env.CLAUDE_PROXY_PUBLIC_ORIGIN ?? ""));
@@ -481,11 +485,17 @@ function filterClaudeModelCatalog(value: unknown): unknown {
   return value;
 }
 
-function writerBootstrap(writer:string){
- const marker=hashClaudeProxyToken(writer).slice(0,16);
+function writerBootstrap(){
  const code=`(()=>{
- const marker=${JSON.stringify(marker)};
- try{if(localStorage.getItem("trstClaudeWriter")!==marker){localStorage.clear();sessionStorage.clear();for(const c of document.cookie.split(";")){const n=c.split("=")[0].trim();if(n)document.cookie=n+"=; Max-Age=0; Path=/"}try{indexedDB.databases?.().then(l=>l.forEach(d=>d.name&&indexedDB.deleteDatabase(d.name))).catch(()=>{})}catch{}localStorage.setItem("trstClaudeWriter",marker)}}catch{}
+ try{
+  if(localStorage.getItem("trstClaudeWriter")!==null){
+   localStorage.clear();sessionStorage.clear();
+   for(const c of document.cookie.split(";")){
+    const n=c.split("=")[0].trim();if(n)document.cookie=n+"=; Max-Age=0; Path=/";
+   }
+   indexedDB.databases?.().then(l=>l.forEach(d=>d.name&&indexedDB.deleteDatabase(d.name))).catch(()=>{});
+  }
+ }catch{}
  function show(d){
   if(d?.code!=="daily_limit"||document.getElementById("trst-claude-daily-limit"))return;
   const e=document.createElement("div");e.id="trst-claude-daily-limit";e.setAttribute("role","alert");
@@ -500,7 +510,7 @@ function writerBootstrap(writer:string){
   this.addEventListener("load",()=>{if(this.status===429||this.getResponseHeader("X-TRST-Messages-Remaining")!==null)refreshUsage();if(this.status!==429)return;try{show(this.responseType==="json"?this.response:JSON.parse(this.responseText))}catch{}});
   return S.apply(this,arguments);
  };
- let usage, panel, pill, label, count, reset, pending, accountTag;
+ let usage, panel, pill, count, reset, pending, accountTag;
  const preference="trst_claude_usage_collapsed";
  function element(tag,text,style){
   const node=document.createElement(tag);
@@ -531,12 +541,11 @@ function writerBootstrap(writer:string){
    const tools=element("div","","display:flex;align-items:center;gap:6px");
    tools.append(accountTag,close);
    title.append(tools);
-   label=element("div","","font-size:11px;color:#cbd5e1;margin-bottom:10px;overflow-wrap:anywhere");
    const row=element("div","","display:flex;justify-content:space-between;gap:14px;margin:4px 0");
    count=element("strong","","");
    row.append(element("span","Claude messages",""),count);
    reset=element("div","","margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.14);color:#cbd5e1");
-   panel.append(title,label,row,reset);
+   panel.append(title,row,reset);
    pill=element("button","\\u2039","position:fixed;top:50%;right:0;transform:translateY(-50%);z-index:2147483647;width:18px;height:44px;padding:0;border:1px solid #3f7fd1;border-right:0;border-radius:8px 0 0 8px;background:#0f172a;color:#60a5fa;opacity:.75;align-items:center;justify-content:center;font:700 16px system-ui;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)");
    pill.title="Show Top Rated SEO Tools usage";
    pill.id="trst-claude-usage-pill";
@@ -548,7 +557,6 @@ function writerBootstrap(writer:string){
    try{collapsed=localStorage.getItem(preference)==="1"}catch{}
    setCollapsed(collapsed);
   }
-  label.textContent=usage.user_label||"Customer";
   accountTag.textContent=usage.account_label||"";
   count.textContent=usage.used+" / "+usage.limit+" used";
   const seconds=Math.max(0,Math.ceil((Date.parse(usage.resets_at)-Date.now())/1000));
@@ -598,6 +606,38 @@ function applyFileHeaders(out: Headers, upstream: Response, type: string, exactB
   if (exactBody && length && /^\d{1,15}$/.test(length) && !upstream.headers.get("content-encoding")) out.set("Content-Length", length);
 }
 
+function claudeQuerySuffix(params: URLSearchParams) {
+  return params.size ? "?" + params.toString() : "";
+}
+
+function setClaudePrivacyHeaders(headers: Headers, origin: string) {
+  headers.set("Content-Security-Policy", claudePrivacyCsp(origin));
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("X-DNS-Prefetch-Control", "off");
+  headers.set("X-Content-Type-Options", "nosniff");
+}
+
+async function serveClaudeStaticAsset(request: Request, url: URL) {
+  const target = claudeStaticAssetTarget(url.pathname);
+  if (!target || !["GET", "HEAD"].includes(request.method)) return plain(404, "Claude asset unavailable");
+  const upstream = await fetch(target, {
+    method: request.method,
+    redirect: "error",
+    signal: request.signal,
+  });
+  const type = upstream.headers.get("content-type") ?? "";
+  if (!upstream.ok || !isClaudeStaticAssetType(type)) {
+    await upstream.body?.cancel();
+    return plain(404, "Claude asset unavailable");
+  }
+  const headers = new Headers({ "Content-Type": type, "Cache-Control": "private, max-age=300" });
+  setClaudePrivacyHeaders(headers, url.origin);
+  const body = upstream.body && /javascript|ecmascript|css|json|svg/i.test(type)
+    ? rewriteClaudeBody(await upstream.text(), url.origin)
+    : upstream.body;
+  return new Response(body, { status: upstream.status, headers });
+}
+
 export async function handleClaudeProxyRequest(request: Request): Promise<Response> {
   return oneClickDevices.wrap(request,"claude",()=>handleClaudeProxyWithDevices(request));
 }
@@ -621,9 +661,10 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
     if (url.pathname === "/__trst/usage") {
       if (request.method !== "GET") return plain(405, "Method not allowed");
       const userId = String(session.user_id);
-      const [usage, userLabel] = await Promise.all([getClaudeUsage(userId), getStealthWriterUserLabel(userId)]);
-      return json(200, { ...usage, user_label: userLabel, account_label: session.provider_account_key === "account_2" ? "Account 2" : "Account 1" });
+      const usage = await getClaudeUsage(userId);
+      return json(200, { ...usage, account_label: session.provider_account_key === "account_2" ? "Account 2" : "Account 1" });
     }
+    if (url.pathname.startsWith(CLAUDE_ASSET_PREFIX)) return serveClaudeStaticAsset(request, url);
     if (["GET", "HEAD"].includes(request.method) && isClaudeCodeLanding(url.pathname) &&
         !url.searchParams.has("_rsc") && !request.headers.has("rsc")) {
       return new Response(null, {
@@ -647,9 +688,12 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
     if(route.kind==="file"&&route.file&&!await ownsFiles([route.file],writer,account,route.org)&&!await adoptCreatedFile(request,route,writer,account))
       return json(404,{error:"File not found"});
     let body: string | ArrayBuffer | undefined;
+    let outgoingType = request.headers.get("content-type") ?? "";
     let createId: string | undefined;
     let messageKey:string|undefined;
     if (!["GET", "HEAD"].includes(request.method)) {
+      const encoding = request.headers.get("content-encoding");
+      if (encoding && encoding.toLowerCase() !== "identity") return plain(415, "Encoded requests are unavailable");
       if (Number(request.headers.get("content-length") ?? 0) > MAX_REQUEST_BYTES)
         return plain(413, "Request too large");
       const bytes = await request.arrayBuffer();
@@ -661,12 +705,13 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
        const named=[...sample.matchAll(/name="(?:name|display_name|slug|server_name|url|server_url)"\r?\n\r?\n([^\r\n]{0,500})/g)].map(m=>({name:m[1],url:m[1]}));
        if(named.some(v=>requestUsesBlockedConnector(v))||[...blockedConnectorIds].some(id=>sample.toLowerCase().includes(id)))
         return json(403,{error:"GitHub and Supabase connectors are not available on Claude OneClick."});
-       body=bytes;
+       try { ({body, type: outgoingType} = await sanitizeClaudeForm(bytes, outgoingType)); }
+       catch { return plain(415, "Unsupported Claude form"); }
       }
       else if(route.kind==="upload"){
-       const type=request.headers.get("content-type")??"";
-       if(!/^multipart\/form-data;\s*boundary=/i.test(type))return plain(415,"File upload required");
-       body=bytes;
+       if(!/^multipart\/form-data;\s*boundary=/i.test(outgoingType))return plain(415,"File upload required");
+       try { ({body, type: outgoingType} = await sanitizeClaudeForm(bytes, outgoingType)); }
+       catch { return plain(400, "Invalid upload form"); }
       }
       else if(rpc){
        let info:ReturnType<typeof inspectClaudeWriterRpc>;
@@ -687,14 +732,14 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
         return json(404,{error:"File not found. Upload it again in this chat."});
        if(info.kind==="send"&&info.messageId)messageKey=hashClaudeProxyToken(info.conversation+":"+info.messageId);
 
-       body=bytes;
+       body=claudePrivateRpcBody(url.pathname, bytes);
       }
       else if(route.kind === "tool_approval") {
         if (!(request.headers.get("content-type") ?? "").includes("application/json"))
           return plain(415, "JSON required");
         if (bytes.byteLength > 65536) return plain(413, "Tool approval too large");
         let payload: unknown;
-        try { payload = JSON.parse(new TextDecoder().decode(bytes)); }
+        try { payload = sanitizeClaudeMetadata(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))); }
         catch { return plain(400, "Invalid JSON"); }
         const approval = validateClaudeToolApproval(payload);
         if ("error" in approval) return json(approval.status, { error: approval.error });
@@ -703,10 +748,9 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
       else {
       if (!(request.headers.get("content-type") ?? "").includes("application/json"))
         return plain(415, "JSON required");
-      body = new TextDecoder().decode(bytes);
       let payload: any;
       try {
-        payload = JSON.parse(body);
+        payload = sanitizeClaudeMetadata(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
       } catch {
         return plain(400, "Invalid JSON");
       }
@@ -716,11 +760,11 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
         return json(403, { error: "GitHub and Supabase connectors are not available on Claude OneClick." });
       if (requestUsesDisabledModel(payload))
         return json(403, { error: "Fable and Opus are unavailable on Claude OneClick. Choose Sonnet or Haiku." });
-      if (clampClaudeRequestEffort(payload)) body = JSON.stringify(payload);
+      clampClaudeRequestEffort(payload);
       if(route.kind==="conversation"&&/\/(?:completion|retry_completion)$/.test(url.pathname)){
        const requestId=typeof payload.completion_request_id==="string"&&payload.completion_request_id.length<=128?payload.completion_request_id:crypto.randomUUID();
        messageKey=hashClaudeProxyToken(route.conversation+":"+requestId);
-       payload=isolateClaudeWriterPayload(payload);body=JSON.stringify(payload);
+       payload=isolateClaudeWriterPayload(payload);
       }
       // Writers may attach only their own uploads; projects and connectors stay closed.
       // Connector/plugin management bodies are checked for blocked providers above, not as message attachments.
@@ -746,10 +790,11 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
           if(error)return plain(503,"Could not reserve the conversation. Try again.");
         }
         payload.uuid=createId;
-        body=JSON.stringify(payload);
       }
+      body = JSON.stringify(payload);
       }
     }
+    if (body instanceof ArrayBuffer && body.byteLength > MAX_REQUEST_BYTES) return plain(413, "Request too large");
     let quota:Awaited<ReturnType<typeof reserveClaudeMessage>>|undefined;
     if(messageKey){
      quota=await reserveClaudeMessage(writer,messageKey);
@@ -759,8 +804,11 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
     let state = snapshot.state;
     // Serve a neutral SPA shell on owned chat pages. Provider chat HTML can
     // preload account-wide state; the client loads the owned transcript via API.
-    const target = new URL(route.kind==="page"&&route.conversation?"/new":url.pathname+url.search,CLAUDE_APP_ORIGIN);
+    const target = new URL(CLAUDE_APP_ORIGIN);
+    target.pathname = route.kind === "page" && (route.conversation || url.pathname === "/") ? "/new" : url.pathname;
+    target.search = claudeProviderQuery(url.searchParams, route.kind).toString();
     const headers = claudeUpstreamHeaders(request, claudeCookieHeader(state, target.pathname));
+    if (outgoingType) headers.set("Content-Type", outgoingType);
     const upstream = await fetchClaudeProvider(target, {
       method: request.method,
       headers,
@@ -776,14 +824,15 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
     if (!claudeBrowserTransportEnabled()) state = await persistClaudeResponseCookies(snapshot, upstream, target.pathname);
     if (upstream.status >= 300 && upstream.status < 400) {
       const dest = new URL(upstream.headers.get("location") ?? "/new", target);
-      if (dest.origin !== CLAUDE_APP_ORIGIN || !claudeRoutePolicy("GET", dest.pathname))
+      const redirectRoute = claudeRoutePolicy("GET", dest.pathname);
+      if (dest.origin !== CLAUDE_APP_ORIGIN || !redirectRoute)
         return plain(503, "Claude requires an Admin session refresh (CL-03).");
       if (route.conversation && dest.pathname !== url.pathname)
         return plain(403, "Redirect refused");
       return new Response(null, {
         status: upstream.status,
         headers: {
-          Location: dest.pathname + dest.search,
+          Location: dest.pathname + claudeQuerySuffix(claudeProviderQuery(dest.searchParams, redirectRoute.kind)),
           "Cache-Control": "no-store",
           "Referrer-Policy": "no-referrer",
         },
@@ -797,7 +846,7 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
       "X-Robots-Tag": "noindex, nofollow",
       "X-Content-Type-Options": "nosniff",
     });
-    out.set("Content-Security-Policy","connect-src 'self' https://assets-proxy.anthropic.com; form-action 'self'; object-src 'none'; base-uri 'self'");
+    setClaudePrivacyHeaders(out, url.origin);
     if(quota)out.set("X-TRST-Messages-Remaining",String(quota.remaining));
     if(rpc) {
       for(const name of ["connect-content-encoding","connect-accept-encoding","connect-protocol-version","grpc-status","grpc-message"]){const value=upstream.headers.get(name);if(value)out.set(name,value);}
@@ -879,6 +928,11 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
       text = JSON.stringify(payload);
     }
     if (type.includes("text/html")) {
+      const storageEpoch = hashClaudeProxyToken(JSON.stringify([session.id, account, snapshot.generation]));
+      if (parseCookies(request).get(CLAUDE_STORAGE_COOKIE) !== storageEpoch) {
+        out.set("Clear-Site-Data", '"storage"');
+        out.append("Set-Cookie", `${CLAUDE_STORAGE_COOKIE}=${storageEpoch}; Path=/; Secure; HttpOnly; SameSite=Lax`);
+      }
       // Until native hydration is verified, reject server-rendered chat state.
       // Unknown payload formats must never expose the shared account's history.
       // The client builds this list URL in an inline script. Ignore only the URL token.
@@ -891,7 +945,8 @@ async function handleClaudeProxyWithDevices(request: Request): Promise<Response>
       // client sets __SHELL_EARLY__.visits and the new-chat route renders nothing. The API calls behind
       // the page are signed in, so drop the marker and let the app run in signed-in mode.
       text = text.replace(/\sdata-ion-no-sidebar=(["'])visit\1/gi, "");
-      text = text.replace(/<head([^>]*)>/i, (m) => m + writerBootstrap(writer+":"+account+":"+snapshot.generation) + claudeBootstrapScript() + claudeChatNavigationScript());
+      text = text.replace(/<link\b[^>]*\brel=(?:"(?:preconnect|dns-prefetch|prefetch|prerender)"|'(?:preconnect|dns-prefetch|prefetch|prerender)'|(?:preconnect|dns-prefetch|prefetch|prerender)(?=[\s>]))[^>]*>/gi, "");
+      text = text.replace(/<head([^>]*)>/i, (m) => m + claudeBootstrapScript() + writerBootstrap() + claudeChatNavigationScript());
     }
     return new Response(rewriteClaudeBody(text, url.origin), {
       status: upstream.status,

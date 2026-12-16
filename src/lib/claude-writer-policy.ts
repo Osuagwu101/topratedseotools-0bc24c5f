@@ -63,6 +63,47 @@ export function inspectClaudeWriterRpc(path:string,body:Uint8Array,contentType:s
  const fileIds=settings.filter(f=>f.number===4).map(f=>{if(f.wire!==2)throw Error("Invalid attachment");const x=readClaudeProto(f.value);allow(x,[1]);return uuid(one(x,1));});
  return {conversation,messageId:undefined,kind:"configure" as const,model,fileIds};
 }
+/** Re-encode the reviewed RPC after removing the browser session and environment fields. */
+export function claudePrivateRpcBody(path: string, body: ArrayBuffer): ArrayBuffer {
+  if (path.endsWith("/GetNewConversationDefaults")) return new ArrayBuffer(0);
+  if (path.endsWith("/StreamTimeline")) {
+    const payload = readClaudeProto(new Uint8Array(body, 5));
+    const fields = payload.filter(field => field.number === 1 || field.wire === 0);
+    if (fields.length === payload.length) return body;
+    const encoded = Buffer.concat(fields.map(field => field.raw));
+    const header = Buffer.alloc(5);
+    header.writeUInt32BE(encoded.length, 1);
+    return Uint8Array.from(Buffer.concat([header, encoded])).buffer;
+  }
+
+  const fields = readClaudeProto(new Uint8Array(body));
+  const providerFields = fields.map(field => {
+    const inner = readClaudeProto(field.value);
+    if (field.number === 1)
+      return packClaudeMessage(field, inner.filter(item => item.number !== 1).map(item => item.raw));
+    if (field.number === 2)
+      return packClaudeMessage(field, inner.filter(item => item.number !== 12 && item.number !== 13).map(item => item.raw));
+    return packClaudeMessage(field, inner.map(settings => packClaudeMessage(
+      settings,
+      readClaudeProto(settings.value).filter(item => item.number !== 12 && item.number !== 13).map(item => item.raw),
+    )));
+  });
+  return Uint8Array.from(Buffer.concat(providerFields)).buffer;
+}
+
+function packClaudeMessage(field: ProtoField, parts: Uint8Array[]) {
+  const payload = Buffer.concat(parts);
+  const length: number[] = [];
+  let remaining = payload.length;
+  while (remaining >= 128) {
+    length.push((remaining % 128) + 128);
+    remaining = Math.floor(remaining / 128);
+  }
+  length.push(remaining);
+  // Only the reviewed single-byte tags (1, 2 and 15) are re-encoded.
+  return Buffer.concat([Buffer.from([field.number * 8 + 2, ...length]), payload]);
+}
+
 function verifyClientSession(field:ProtoField|undefined){
  if(!field)return;if(field.wire!==2)throw Error("Invalid client session");
  const f=readClaudeProto(field.value);allow(f,[1,2]);

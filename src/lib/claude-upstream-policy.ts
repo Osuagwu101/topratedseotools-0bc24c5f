@@ -3,57 +3,28 @@
  */
 import type { ClaudeSessionState, ClaudeStoredCookie } from "./claude-session.server";
 export const CLAUDE_UPSTREAM_ORIGIN = "https://claude.ai";
-const forwarded = [
-  "accept",
-  "accept-language",
-  "content-type",
-  "if-none-match",
-  "if-modified-since",
-  "range",
-  "purpose",
-  "x-nextjs-data",
-  "sec-ch-ua",
-  "sec-ch-ua-mobile",
-  "sec-ch-ua-platform",
-  "sec-fetch-dest",
-  "sec-fetch-mode",
-  "sec-fetch-site",
-  "sec-fetch-user",
-  "upgrade-insecure-requests",
-  "user-agent",
-  "anthropic-client-sha",
-  "anthropic-client-version",
-  "anthropic-client-platform",
+const protocolHeaders = [
+  "accept", "content-type", "if-none-match", "if-modified-since", "range",
+  "anthropic-client-sha", "anthropic-client-version", "anthropic-client-platform",
+  "anthropic-client-build", "connect-accept-encoding", "connect-content-encoding",
+  "connect-protocol-version", "connect-timeout-ms",
 ];
 
 export function claudeUpstreamHeaders(request: Request, cookieHeader: string) {
   const headers = new Headers();
-  for (const name of forwarded) {
+  for (const name of protocolHeaders) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+  const organization = request.headers.get("x-organization-uuid");
+  if (organization && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(organization))
+    headers.set("X-Organization-UUID", organization);
   if (!headers.has("Accept")) headers.set("Accept", "*/*");
-  if (!headers.has("Accept-Language")) headers.set("Accept-Language", "en-US,en;q=0.9");
+  headers.set("Accept-Language", "en-US,en;q=0.9");
   headers.set("Accept-Encoding", "identity");
   headers.set("Cookie", cookieHeader);
   headers.set("Origin", CLAUDE_UPSTREAM_ORIGIN);
-  let referer = CLAUDE_UPSTREAM_ORIGIN + "/new";
-  try {
-    const source = new URL(request.headers.get("referer") ?? "");
-    if (
-      source.origin === new URL(request.url).origin &&
-      !source.username &&
-      !source.password &&
-      !source.pathname.startsWith("/__trst/") &&
-      !source.pathname.startsWith("/__host/") &&
-      !source.pathname.startsWith("/__browser/")
-    ) {
-      referer = CLAUDE_UPSTREAM_ORIGIN + source.pathname + source.search;
-    }
-  } catch {
-    /* default to the provider landing page */
-  }
-  headers.set("Referer", referer);
+  headers.set("Referer", CLAUDE_UPSTREAM_ORIGIN + "/new");
   return headers;
 }
 
