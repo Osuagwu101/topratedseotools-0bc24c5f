@@ -8,7 +8,7 @@ import {adminGetClaudeControls,adminUpdateClaudeControls} from "@/lib/claude-con
 export function ClaudeControlsCard({userId}:{userId:string}){
  const qc=useQueryClient(),key=["admin-claude-controls",userId];
  const {data,error,isLoading}=useQuery({queryKey:key,queryFn:()=>adminGetClaudeControls({data:{userId}})});
- const [account,setAccount]=useState<"account_1"|"account_2">("account_1");
+ const [account,setAccount]=useState<"account_1"|"account_2">("account_2");
  const [limit,setLimit]=useState("25");
  useEffect(()=>{if(data){setLimit(String(data.limit));setAccount(data.provider_account_key);}},[data,userId]);
  const value=Number(limit),valid=limit.trim()!==""&&Number.isInteger(value)&&value>=0&&value<=10000;
