@@ -14,7 +14,7 @@ export async function getClaudeUsage(userId:string){
  ]);
  if(controls.error||usage.error)throw Error("Could not load Claude usage.");
  const limit=controls.data?.daily_message_limit??CLAUDE_DEFAULT_DAILY_MESSAGES,used=usage.data?.messages_used??0;
- return {provider_account_key:controls.data?.provider_account_key??"account_1",limit,used,remaining:Math.max(0,limit-used),resets_at:claudeResetAt()};
+ return {provider_account_key:controls.data?.provider_account_key??"account_2",limit,used,remaining:Math.max(0,limit-used),resets_at:claudeResetAt()};
 }
 export async function reserveClaudeMessage(userId:string,messageKey:string){
  const {data,error}=await db.rpc("reserve_claude_message",{p_user_id:userId,p_message_key:messageKey});
