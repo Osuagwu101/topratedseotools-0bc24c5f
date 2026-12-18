@@ -97,6 +97,8 @@ test('five selected files keep separate jobs, filenames and options; a sixth is 
     assert.equal(ui.submissions.length, 5);
     assert.equal(ui.cancellations.length, 0);
     for (const intent of ui.intents) {
+      assert.equal(intent.expectedProvider, 'originality_report');
+      assert.equal(intent.checkType, 'ai_similarity');
       assert.equal(intent.options.reportTitle, intent.filename);
       assert.equal(intent.options.excludeBibliography, true);
       assert.equal(intent.options.authorFirstName, 'Top Rated');
@@ -198,8 +200,8 @@ test('postpaid payment restrictions still block batch selection without creating
   } finally { await ui.close(); }
 });
 
-test('TurnsDetect lets customers select Similarity Only before uploading a batch', async () => {
-  const ui = await mount({ provider: 'turnsdetect', credits: 0, similarityAccount: { enabled: true, availableCredits: 2 }, words: file => file.name === 'file-0.pdf' ? null : 57_000 });
+test('Similarity Only routes through TurnsDetect with Originality.report as the default', async () => {
+  const ui = await mount({ provider: 'originality_report', credits: 0, similarityAccount: { enabled: true, availableCredits: 2 }, words: file => file.name === 'file-0.pdf' ? null : 57_000 });
   try {
     assert(document.querySelector('input[value="ai_similarity"]').checked);
     assert.equal(document.querySelector('[name="turnitin-similarity-version"]'), null);
@@ -211,8 +213,16 @@ test('TurnsDetect lets customers select Similarity Only before uploading a batch
     await act(async () => ui.run().click());
     assert.equal(ui.intents.length, 2);
     assert.deepEqual(ui.intents.map(intent => intent.checkType), ['similarity_only', 'similarity_only']);
+    assert.deepEqual(ui.intents.map(intent => intent.expectedProvider), ['turnsdetect', 'turnsdetect']);
     assert.deepEqual(ui.intents.map(intent => intent.options.similarityVersion), ['classic', 'classic']);
     assert.equal(ui.intents[1].wordCount, 57_000);
+  } finally { await ui.close(); }
+});
+
+test('Expired Similarity Only access hides the upload option', async () => {
+  const ui = await mount({ similarityAccount: { enabled: true, expired: true, availableCredits: 0 } });
+  try {
+    assert.equal(document.querySelector('input[value="similarity_only"]'), null);
   } finally { await ui.close(); }
 });
 
