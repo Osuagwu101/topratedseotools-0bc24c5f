@@ -1,3 +1,4 @@
+import type { TurnitinProvider } from "@/lib/turnitin-check-type";
 import { Popover, PopoverArrow, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Link } from "@tanstack/react-router";
 import { TurnitinDownloadSlots, MAX_TURNITIN_BATCH_FILES } from "@/lib/turnitin-transfers";
@@ -210,7 +211,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   const [paymentMessage, setPaymentMessage] = useState<string | null>(null);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [settingsProvider, setSettingsProvider] = useState<"originality_report" | "turnsdetect">();
+  const [settingsProvider, setSettingsProvider] = useState<TurnitinProvider>();
 
   const workspace = useQuery({
     queryKey: ["turnitin-workspace"],
@@ -243,7 +244,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
     staleTime: 30_000,
     retry: false,
   });
-  const [selectedProvider, setSelectedProvider] = useState<"originality_report" | "turnsdetect">();
+  const [selectedProvider, setSelectedProvider] = useState<TurnitinProvider>();
   const requiresProviderChoice = uploadProvider.data?.mode === "manual";
   const standardProvider = uploadProvider.data?.mode === "default" ? uploadProvider.data.provider : selectedProvider;
   const showSimilarityBalance = view === "all" || view === "overview";
@@ -257,8 +258,8 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   const canSelectSimilarity = similarityAccount.data?.enabled === true && !similarityAccount.data.expired && !similarityAccount.isError;
   const similaritySelectionUnavailable = checkType === "similarity_only" && !canSelectSimilarity;
   const similarityOnlySelected = canSelectSimilarity && checkType === "similarity_only";
-  const provider = similarityOnlySelected ? "turnsdetect" : standardProvider;
-  const usesTurnsDetect = provider === "turnsdetect";
+  const provider = similarityOnlySelected && standardProvider !== "turnsdetect_api" ? "turnsdetect" : standardProvider;
+  const usesTurnsDetect = provider === "turnsdetect" || provider === "turnsdetect_api";
   const similarityCredits = similarityAccount.data?.availableCredits ?? 0;
   // A failed background refetch (weak mobile network, 8s timeout) keeps the last good data; do not lock the form because of it.
   const uploadSettingsReady = !!provider && settingsProvider === provider && (similarityOnlySelected || !uploadProvider.isError || !!uploadProvider.data);
@@ -273,7 +274,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   });
   useEffect(() => {
     if (!provider || settingsProvider === provider || submitting) return;
-    const p = provider === "turnsdetect" ? DEFAULT_TURNSDETECT_UPLOAD_SETTINGS : reportPreferences.data;
+    const p = provider !== "originality_report" ? DEFAULT_TURNSDETECT_UPLOAD_SETTINGS : reportPreferences.data;
     if (!p) return;
     setReportView(p.reportView);
     setExcludeBibliography(p.excludeBibliography);
@@ -1449,7 +1450,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
                 value={selectedProvider ?? ""}
                 onChange={(event) => {
                   const value = event.target.value;
-                  setSelectedProvider(value === "originality_report" || value === "turnsdetect" ? value : undefined);
+                  setSelectedProvider(value === "originality_report" || value === "turnsdetect" || value === "turnsdetect_api" ? value : undefined);
                   setSettingsProvider(undefined);
                   setCheckType("ai_similarity");
                   setSubmitError(null);
@@ -1459,6 +1460,9 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
                 <option value="">None · select a provider</option>
                 <option value="originality_report">Originality.report</option>
                 <option value="turnsdetect">TurnsDetect</option>
+                {uploadProvider.data?.mode === "manual" && uploadProvider.data.turnsDetectApiConfigured && (
+                  <option value="turnsdetect_api">TurnsDetect API</option>
+                )}
               </select>
             </div>
           )}
@@ -2178,10 +2182,12 @@ function Score({
   value,
   unavailable,
   asterisk = false,
+  inPdf = false,
 }: {
   value: number | null;
   unavailable?: string | null;
   asterisk?: boolean;
+  inPdf?: boolean;
 }) {
   if (value != null) {
     const scoreColour = value >= 60 ? "text-red-700" : value >= 30 ? "text-amber-700" : "text-emerald-700";
@@ -2193,7 +2199,7 @@ function Score({
   if (unavailable) {
     return <span className="text-xs text-muted-foreground">Unavailable</span>;
   }
-  return <span className="text-muted-foreground">—</span>;
+  return <span className="text-muted-foreground">{inPdf ? "In PDF" : "—"}</span>;
 }
 
 function reportFor(job: TurnitinJobRow, type: "similarity" | "ai") {
@@ -2338,7 +2344,7 @@ function HistoryRow({
       </td>
       <td className="px-2 py-3">
         <div className="flex flex-col items-start gap-1.5">
-          <Score value={job.similarity_percentage} />
+          <Score value={job.similarity_percentage} inPdf={job.upstream_provider === "turnsdetect_api" && similarity?.status === "available"} />
           <ReportButton report={similarity} label={separateSimilarityCheck ? "Download similarity report" : "Download"} downloadingReport={downloadingReport} onDownload={onDownload} />
         </div>
       </td>
@@ -2349,8 +2355,9 @@ function HistoryRow({
               <LongFileAiUnavailable />
             ) : <Score
               value={job.ai_percentage}
+              inPdf={job.upstream_provider === "turnsdetect_api" && ai?.status === "available"}
               unavailable={job.ai_unavailable_reason}
-              asterisk={shouldShowOriginalityAsteriskPercent({
+              asterisk={job.upstream_provider !== "turnsdetect_api" && shouldShowOriginalityAsteriskPercent({
                 aiPercentage: job.ai_percentage,
                 aiUnavailableReason: job.ai_unavailable_reason,
                 jobStatus: job.status,
@@ -2446,7 +2453,7 @@ function HistoryCard({
       <div className={`mt-3 grid ${separateSimilarityCheck ? "grid-cols-1" : "grid-cols-2"} gap-3 rounded-xl bg-turnitin-violet-soft/40 p-3 text-sm`}>
         <div className="flex flex-col items-start gap-1.5">
           <div className="text-[11px] uppercase text-muted-foreground">{separateSimilarityCheck ? "Similarity only" : "Similarity"}</div>
-          <Score value={job.similarity_percentage} />
+          <Score value={job.similarity_percentage} inPdf={job.upstream_provider === "turnsdetect_api" && similarity?.status === "available"} />
           <ReportButton report={similarity} label={separateSimilarityCheck ? "Download similarity report" : "Download"} downloadingReport={downloadingReport} onDownload={onDownload} />
         </div>
         {!separateSimilarityCheck && (
@@ -2456,8 +2463,9 @@ function HistoryCard({
               <LongFileAiUnavailable />
             ) : <Score
               value={job.ai_percentage}
+              inPdf={job.upstream_provider === "turnsdetect_api" && ai?.status === "available"}
               unavailable={job.ai_unavailable_reason}
-              asterisk={shouldShowOriginalityAsteriskPercent({
+              asterisk={job.upstream_provider !== "turnsdetect_api" && shouldShowOriginalityAsteriskPercent({
                 aiPercentage: job.ai_percentage,
                 aiUnavailableReason: job.ai_unavailable_reason,
                 jobStatus: job.status,
