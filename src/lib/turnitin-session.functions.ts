@@ -5,6 +5,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { TURNITIN_PROVIDERS } from "@/lib/turnitin-check-type";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { logAdminActivity } from "@/lib/admin-audit.server";
 import { turnsDetectLoginAction } from "@/lib/turnsdetect-login-window.server";
@@ -250,7 +251,7 @@ export const adminRevokeTurnsDetectToken = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
-const turnitinProviderInput = z.object({ provider: z.enum(["originality_report", "turnsdetect"]) });
+const turnitinProviderInput = z.object({ provider: z.enum(TURNITIN_PROVIDERS) });
 
 export const adminGetTurnitinRouting = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
@@ -260,7 +261,12 @@ export const adminGetTurnitinRouting = createServerFn({ method: "GET" })
       .select("provider").eq("id", "primary").single();
     if (error) throw new Error("Could not load Turnitin routing.");
     const { turnsDetectReadyForCustomerChecks } = await import("@/lib/turnsdetect-jobs.server");
-    return { provider: turnitinProviderInput.parse(data).provider, turnsDetectReady: turnsDetectReadyForCustomerChecks() };
+    const { turnsDetectApiConfigured } = await import("@/lib/turnsdetect-api.server");
+    return {
+      provider: turnitinProviderInput.parse(data).provider,
+      turnsDetectReady: turnsDetectReadyForCustomerChecks(),
+      turnsDetectApiConfigured: turnsDetectApiConfigured(),
+    };
   });
 
 export const adminGetTurnitinUpstreamBalances = createServerFn({ method: "GET" })
@@ -268,11 +274,16 @@ export const adminGetTurnitinUpstreamBalances = createServerFn({ method: "GET" }
   .handler(async ({ context }) => {
     const admin = await assertAdmin(context);
     const { readTurnsDetectBalance } = await import("@/lib/turnsdetect-jobs.server");
-    const [originality, turnsDetect] = await Promise.allSettled([
+    const { testTurnsDetectApiConnection, turnsDetectApiConfigured } = await import("@/lib/turnsdetect-api.server");
+    const [originality, turnsDetect, turnsDetectApi] = await Promise.allSettled([
       testStoredOriginalitySession(admin),
       readTurnsDetectBalance(admin),
+      turnsDetectApiConfigured() ? testTurnsDetectApiConnection() : null,
     ]);
     return {
+      turnsDetectApi: turnsDetectApi.status === "fulfilled"
+        ? turnsDetectApi.value
+        : { error: turnsDetectApi.reason instanceof Error ? turnsDetectApi.reason.message : "Connection failed." },
       originalityChecks: originality.status === "fulfilled" ? originality.value.availableSlots : null,
       turnsDetectAiSimilarity: turnsDetect.status === "fulfilled" ? turnsDetect.value.aiPlagCredits : null,
       turnsDetectSimilarity: turnsDetect.status === "fulfilled" ? turnsDetect.value.similarityCredits : null,
@@ -284,6 +295,10 @@ export const adminSetTurnitinRouting = createServerFn({ method: "POST" })
   .inputValidator((input: z.input<typeof turnitinProviderInput>) => turnitinProviderInput.parse(input))
   .handler(async ({ context, data }) => {
     const admin = await assertSuperAdmin(context);
+    if (data.provider === "turnsdetect_api") {
+      const { testTurnsDetectApiConnection } = await import("@/lib/turnsdetect-api.server");
+      await testTurnsDetectApiConnection();
+    }
     if (data.provider === "turnsdetect") {
       const { checkTurnsDetectBalance, turnsDetectReadyForCustomerChecks } = await import("@/lib/turnsdetect-jobs.server");
       if (!turnsDetectReadyForCustomerChecks()) throw new Error("TurnsDetect customer routing is not ready.");

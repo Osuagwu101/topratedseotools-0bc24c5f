@@ -1,3 +1,4 @@
+import { TURNITIN_PROVIDERS, type TurnitinProvider } from "@/lib/turnitin-check-type";
 import { ChatGptWorkModeCard } from "@/components/admin/ChatGptWorkModeCard";
 import { JenniSessionCard } from "@/components/admin/JenniSessionCard";
 import {ToolWorkspaceSetupCard} from "@/components/admin/ToolWorkspaceSetupCard";
@@ -702,7 +703,7 @@ function TurnitinRoutingCard() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
 
-  async function changeProvider(provider: "originality_report" | "turnsdetect") {
+  async function changeProvider(provider: TurnitinProvider) {
     setSaving(true);
     setMessage("");
     try {
@@ -727,16 +728,28 @@ function TurnitinRoutingCard() {
             className="block w-full max-w-xs rounded-lg border border-border bg-background p-2"
             value={routing.data.provider}
             disabled={saving || !permissions.can_manage}
-            onChange={(event) => void changeProvider(event.target.value === "turnsdetect" ? "turnsdetect" : "originality_report")}
+            onChange={(event) => {
+              const provider = TURNITIN_PROVIDERS.find((value) => value === event.target.value);
+              if (provider) void changeProvider(provider);
+            }}
           >
             <option value="originality_report">Originality.report</option>
             <option value="turnsdetect" disabled={!routing.data.turnsDetectReady}>TurnsDetect</option>
+            <option value="turnsdetect_api" disabled={!routing.data.turnsDetectApiConfigured}>TurnsDetect API</option>
           </select>
         </label>
       ) : <p className="text-sm">{routing.isError ? "Could not load routing." : "Loading routing…"}</p>}
       {routing.data && !routing.data.turnsDetectReady && (
         <p className="text-sm text-muted-foreground">TurnsDetect is awaiting verification for customer submissions.</p>
       )}
+      <p className="text-sm text-muted-foreground">
+        {!routing.data?.turnsDetectApiConfigured ? "TurnsDetect API requires a server-side key."
+          : balances.data?.turnsDetectApi && "error" in balances.data.turnsDetectApi
+            ? `TurnsDetect API connection failed. ${balances.data.turnsDetectApi.error}`
+            : balances.data?.turnsDetectApi
+              ? `TurnsDetect API connected${balances.data.turnsDetectApi.expiresAt ? ` · key expires ${new Date(balances.data.turnsDetectApi.expiresAt).toLocaleString()}` : ""}.`
+              : "Checking TurnsDetect API connection…"}
+      </p>
       <dl className="grid gap-2 rounded-lg border p-3 text-sm sm:grid-cols-3">
         <div>
           <dt className="text-muted-foreground">Originality.report checks</dt>

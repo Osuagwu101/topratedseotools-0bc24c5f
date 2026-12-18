@@ -16,6 +16,8 @@ import { createServerFn } from "@tanstack/react-start";
 import { ORIGINALITY_ASTERISK_PERCENT } from "@/lib/turnitin-ai-score";
 import {
   isTurnsDetectSimilarityOnly,
+  TURNITIN_PROVIDERS,
+  type TurnitinProvider,
   resolveTurnsDetectSimilarityOnly,
   TURNSDETECT_SIMILARITY_FORMAT,
   TURNSDETECT_SIMILARITY_VERSIONS,
@@ -32,6 +34,15 @@ import {
   testStoredOriginalitySession,
 } from "@/lib/turnitin-originality.server";
 import { checkTurnsDetectBalance, downloadTurnsDetectReport, getTurnsDetectSubmissionStatus, submitTurnsDetectDocument, TurnsDetectAcceptanceUnknown, turnsDetectReadyForCustomerChecks } from "@/lib/turnsdetect-jobs.server";
+
+import {
+  downloadTurnsDetectApiReport,
+  getTurnsDetectApiSubmissionStatus,
+  submitTurnsDetectApiDocument,
+  testTurnsDetectApiConnection,
+  TurnsDetectApiAcceptanceUnknown,
+  turnsDetectApiConfigured,
+} from "@/lib/turnsdetect-api.server";
 
 const SOURCE_BUCKET = "turnitin-source";
 const REPORT_BUCKET = "turnitin-reports";
@@ -74,7 +85,7 @@ const optionsSchema = z
     }
   });
 
-const uploadProviderSchema = z.enum(["originality_report", "turnsdetect"]);
+const uploadProviderSchema = z.enum(TURNITIN_PROVIDERS);
 
 const intentInput = z.object({
   expectedProvider: uploadProviderSchema.optional(),
@@ -201,7 +212,7 @@ function requiresTurnitinProviderChoice(email: unknown) {
 export const getMyTurnitinUploadProvider = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => requiresTurnitinProviderChoice(context.claims.email)
-    ? { mode: "manual" as const }
+    ? { mode: "manual" as const, turnsDetectApiConfigured: turnsDetectApiConfigured() }
     : { mode: "default" as const, provider: await getActiveTurnitinUploadProvider(await adminClient()) });
 
 export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
@@ -218,17 +229,24 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
     // Fail before reserving a prepaid credit or opening a Postpaid job when the provider session is stale
     // or the prepaid master account has no upstream slots.
     const usesSeparateSimilarityBilling = data.checkType === "similarity_only";
-    const provider = usesSeparateSimilarityBilling
-      ? "turnsdetect"
-      : requiresTurnitinProviderChoice(context.claims.email)
-        ? data.expectedProvider
+    const manualRouting = requiresTurnitinProviderChoice(context.claims.email);
+    const selectedProvider = manualRouting ? data.expectedProvider :
+      usesSeparateSimilarityBilling && data.expectedProvider !== "turnsdetect_api"
+        ? "turnsdetect"
         : await getActiveTurnitinUploadProvider(admin);
+    const provider = usesSeparateSimilarityBilling && selectedProvider !== "turnsdetect_api"
+      ? "turnsdetect"
+      : selectedProvider;
     if (!provider) throw new Error("Select an upstream provider before submitting.");
     if (data.expectedProvider && data.expectedProvider !== provider) {
       throw new Error("The report provider changed. Review the updated report settings before submitting again.");
     }
-    const useTurnsDetect = provider === "turnsdetect";
-    if (useTurnsDetect && !turnsDetectReadyForCustomerChecks()) {
+    const useTurnsDetectApi = provider === "turnsdetect_api";
+    const useTurnsDetect = provider !== "originality_report";
+    if (useTurnsDetectApi && !turnsDetectApiConfigured()) {
+      throw new Error("TurnsDetect API is temporarily unavailable.");
+    }
+    if (provider === "turnsdetect" && !turnsDetectReadyForCustomerChecks()) {
       throw new Error("TurnsDetect routing is paused. Contact Admin to switch the provider.");
     }
     if (useTurnsDetect && data.options.excludeSmallMatches && data.options.smallMatchMode === "percent") {
@@ -265,11 +283,12 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
     const billing = usesSeparateSimilarityBilling
       ? { billingMode: "prepaid" as const }
       : await getTurnitinBillingMode(admin, context.userId);
-    const balances = useTurnsDetect ? await checkTurnsDetectBalance(admin) : null;
+    if (useTurnsDetectApi) await testTurnsDetectApiConnection();
+    const balances = provider === "turnsdetect" ? await checkTurnsDetectBalance(admin) : null;
     const availableSlots = balances
       ? similarityOnly ? balances.similarityCredits : balances.aiPlagCredits
-      : (await testStoredOriginalitySession(admin)).availableSlots;
-    if (similarityOnly && (availableSlots == null || availableSlots <= 0)) {
+      : useTurnsDetectApi ? null : (await testStoredOriginalitySession(admin)).availableSlots;
+    if (!useTurnsDetectApi && similarityOnly && (availableSlots == null || availableSlots <= 0)) {
       throw new Error("Similarity Only checks are temporarily unavailable. No credit was charged.");
     }
     if (availableSlots != null && availableSlots <= 0) {
@@ -401,7 +420,7 @@ export const cancelTurnitinUpload = createServerFn({ method: "POST" })
       throw new Error("This check was already accepted and can no longer be cancelled.");
     }
 
-    if (job.upstream_provider === "turnsdetect") {
+    if (job.upstream_provider === "turnsdetect" || job.upstream_provider === "turnsdetect_api") {
       const { data: cancelled, error: cancelError } = await admin.from("turnitin_jobs")
         .update({ status: "failed" }).eq("id", job.id).eq("user_id", context.userId)
         .eq("status", "uploading").is("turnsdetect_upload_claimed_at", null).select("id").maybeSingle();
@@ -482,6 +501,9 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
       throw new Error("This Turnitin check does not have a reserved credit.");
     }
     if (!job.source_storage_path || !job.upstream_upload_token) {
+      if (job.upstream_provider === "turnsdetect_api" && job.turnsdetect_upload_claimed_at) {
+        throw new TurnsDetectApiAcceptanceUnknown();
+      }
       await markExplicitPreAcceptanceFailure(
         admin,
         context.userId,
@@ -494,22 +516,37 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
     }
 
     const useTurnsDetect = job.upstream_provider === "turnsdetect";
+    const useTurnsDetectApi = job.upstream_provider === "turnsdetect_api";
+    const previousApiClaim = useTurnsDetectApi ? job.turnsdetect_upload_claimed_at : null;
+    if (useTurnsDetectApi && (job.status !== "uploading" ||
+        (previousApiClaim && Date.now() - Date.parse(previousApiClaim) < 130_000))) {
+      throw new TurnsDetectApiAcceptanceUnknown();
+    }
     if (useTurnsDetect && (job.turnsdetect_upload_claimed_at || job.status !== "uploading")) {
       throw new TurnsDetectAcceptanceUnknown();
     }
 
-    if (useTurnsDetect) {
-      const { data: claim, error: claimError } = await admin.from("turnitin_jobs")
-        .update({ turnsdetect_upload_claimed_at: new Date().toISOString() })
-        .eq("id", job.id).eq("user_id", context.userId).eq("status", "uploading")
-        .is("turnsdetect_upload_claimed_at", null).select("id").maybeSingle();
-      if (claimError || !claim) throw new TurnsDetectAcceptanceUnknown();
+    if (useTurnsDetect || useTurnsDetectApi) {
+      const claimQuery = admin.from("turnitin_jobs")
+        .update({
+          turnsdetect_upload_claimed_at: new Date().toISOString(),
+          ...(useTurnsDetectApi ? { upstream_last_error: "TurnsDetect API submission is awaiting confirmation." } : {}),
+        })
+        .eq("id", job.id).eq("user_id", context.userId).eq("status", "uploading");
+      const { data: claim, error: claimError } = await (previousApiClaim
+        ? claimQuery.eq("turnsdetect_upload_claimed_at", previousApiClaim)
+        : claimQuery.is("turnsdetect_upload_claimed_at", null)).select("id").maybeSingle();
+      if (claimError || !claim) {
+        if (useTurnsDetectApi) throw new TurnsDetectApiAcceptanceUnknown();
+        throw new TurnsDetectAcceptanceUnknown();
+      }
     }
 
     const { data: sourceBlob, error: downloadError } = await admin.storage
       .from(SOURCE_BUCKET)
       .download(job.source_storage_path);
     if (downloadError || !sourceBlob) {
+      if (previousApiClaim) throw new TurnsDetectApiAcceptanceUnknown();
       const failure = new Error(
         downloadError?.message ?? "The uploaded document could not be read.",
       );
@@ -527,7 +564,8 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
     const bytes = new Uint8Array(await sourceBlob.arrayBuffer());
 
     try {
-      const submit = useTurnsDetect ? submitTurnsDetectDocument : submitOriginalityDocument;
+      const submit = useTurnsDetectApi ? submitTurnsDetectApiDocument :
+        useTurnsDetect ? submitTurnsDetectDocument : submitOriginalityDocument;
       const result = await submit(admin, {
         filename: String(job.original_filename),
         mimeType: String(job.mime_type),
@@ -569,6 +607,7 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
         .eq("id", job.id)
         .eq("user_id", context.userId);
       if (acceptanceError) {
+        if (useTurnsDetectApi) throw new TurnsDetectApiAcceptanceUnknown();
         if (useTurnsDetect) throw new TurnsDetectAcceptanceUnknown();
         throw new Error(acceptanceError.message);
       }
@@ -619,7 +658,7 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
         status: "queued" as const,
       };
     } catch (error) {
-      if (error instanceof TurnsDetectAcceptanceUnknown) {
+      if (error instanceof TurnsDetectAcceptanceUnknown || error instanceof TurnsDetectApiAcceptanceUnknown) {
         await admin.from("turnitin_jobs").update({ upstream_last_error: error.message }).eq("id", job.id);
         throw error;
       }
@@ -661,6 +700,7 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
         throw error;
       }
 
+      if (previousApiClaim) throw new TurnsDetectApiAcceptanceUnknown();
       await markExplicitPreAcceptanceFailure(
         admin,
         context.userId,
@@ -697,11 +737,12 @@ async function storeReport(
   submissionId: string,
   type: "similarity" | "ai",
   score: number | null,
-  useTurnsDetect: boolean,
+  provider: TurnitinProvider,
 ) {
   const path = `${userId}/${jobId}/${type}.pdf`;
   try {
-    const download = useTurnsDetect ? downloadTurnsDetectReport : downloadOriginalityReport;
+    const download = provider === "turnsdetect_api" ? downloadTurnsDetectApiReport :
+      provider === "turnsdetect" ? downloadTurnsDetectReport : downloadOriginalityReport;
     const bytes = await download(
       admin,
       submissionId,
@@ -769,8 +810,12 @@ async function syncOneJob(admin: any, userId: string, job: any) {
 
   const now = new Date().toISOString();
   try {
-    const useTurnsDetect = job.upstream_provider === "turnsdetect";
-    const getStatus = useTurnsDetect ? getTurnsDetectSubmissionStatus : getOriginalitySubmissionStatus;
+    const provider = uploadProviderSchema.parse(job.upstream_provider ?? "originality_report");
+    const useTurnsDetect = provider !== "originality_report";
+    if (provider === "turnsdetect_api" && job.upstream_last_checked_at &&
+        Date.now() - Date.parse(job.upstream_last_checked_at) < 10_000) return;
+    const getStatus = provider === "turnsdetect_api" ? getTurnsDetectApiSubmissionStatus :
+      useTurnsDetect ? getTurnsDetectSubmissionStatus : getOriginalitySubmissionStatus;
     const upstream = await getStatus(
       admin,
       String(job.upstream_submission_id),
@@ -879,7 +924,7 @@ async function syncOneJob(admin: any, userId: string, job: any) {
         String(job.upstream_submission_id),
         "similarity",
         upstream.similarityPercentage,
-        useTurnsDetect,
+        provider,
       );
     }
 
@@ -914,7 +959,7 @@ async function syncOneJob(admin: any, userId: string, job: any) {
         String(job.upstream_submission_id),
         "ai",
         upstream.aiPercentage,
-        useTurnsDetect,
+        provider,
       );
     }
 
@@ -987,7 +1032,7 @@ export const retryTurnitinJob = createServerFn({ method: "POST" })
     const admin = await adminClient();
     const { data: job, error } = await admin
       .from("turnitin_jobs")
-      .select("id, user_id, status, credit_state, billing_mode, upstream_submission_id, upstream_provider, report_format")
+      .select("id, user_id, status, credit_state, billing_mode, upstream_submission_id, upstream_provider, report_format, upstream_last_checked_at, similarity_billing")
       .eq("id", data.jobId)
       .eq("user_id", context.userId)
       .maybeSingle();

@@ -1,3 +1,6 @@
+export const TURNITIN_PROVIDERS = ["originality_report", "turnsdetect", "turnsdetect_api"] as const;
+export type TurnitinProvider = (typeof TURNITIN_PROVIDERS)[number];
+
 export type TurnitinCheckType = "ai_similarity" | "similarity_only";
 
 export const TURNSDETECT_SIMILARITY_VERSIONS = ["new", "classic"] as const;
@@ -9,7 +12,7 @@ export function isTurnsDetectSimilarityOnly(job: {
   upstream_provider?: string | null;
   report_format?: string | null;
 }): boolean {
-  return job.upstream_provider === "turnsdetect" &&
+  return (job.upstream_provider === "turnsdetect" || job.upstream_provider === "turnsdetect_api") &&
     job.report_format === TURNSDETECT_SIMILARITY_FORMAT;
 }
 
