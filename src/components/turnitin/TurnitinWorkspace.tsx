@@ -245,22 +245,23 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   });
   const [selectedProvider, setSelectedProvider] = useState<"originality_report" | "turnsdetect">();
   const requiresProviderChoice = uploadProvider.data?.mode === "manual";
-  const provider = uploadProvider.data?.mode === "default" ? uploadProvider.data.provider : selectedProvider;
-  const usesTurnsDetect = provider === "turnsdetect";
+  const standardProvider = uploadProvider.data?.mode === "default" ? uploadProvider.data.provider : selectedProvider;
   const showSimilarityBalance = view === "all" || view === "overview";
   const similarityAccount = useQuery({
     queryKey: ["turnitin-similarity-account"],
     queryFn: getMyTurnitinSimilarityAccount,
-    enabled: isAuthenticated && (showSimilarityBalance || (canConfigureUpload && usesTurnsDetect)),
+    enabled: isAuthenticated && (showSimilarityBalance || canConfigureUpload),
     refetchOnMount: "always",
     refetchInterval: (query) => query.state.data?.expiresAt && !query.state.data.expired ? 30_000 : false,
   });
-  const canSelectSimilarity = usesTurnsDetect && similarityAccount.data?.enabled === true && !similarityAccount.isError;
+  const canSelectSimilarity = similarityAccount.data?.enabled === true && !similarityAccount.data.expired && !similarityAccount.isError;
   const similaritySelectionUnavailable = checkType === "similarity_only" && !canSelectSimilarity;
   const similarityOnlySelected = canSelectSimilarity && checkType === "similarity_only";
+  const provider = similarityOnlySelected ? "turnsdetect" : standardProvider;
+  const usesTurnsDetect = provider === "turnsdetect";
   const similarityCredits = similarityAccount.data?.availableCredits ?? 0;
   // A failed background refetch (weak mobile network, 8s timeout) keeps the last good data; do not lock the form because of it.
-  const uploadSettingsReady = !!provider && settingsProvider === provider && (!uploadProvider.isError || !!uploadProvider.data);
+  const uploadSettingsReady = !!provider && settingsProvider === provider && (similarityOnlySelected || !uploadProvider.isError || !!uploadProvider.data);
   const reportPreferences = useQuery({
     queryKey: ["turnitin-report-preferences"],
     queryFn: ({ signal }) => getMyTurnitinReportPreferences({
@@ -1438,7 +1439,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
             </div>
           </div>
 
-          {requiresProviderChoice && (
+          {requiresProviderChoice && !similarityOnlySelected && (
             <div className="mt-4">
               <label htmlFor="turnitin-upstream-provider" className="text-sm font-semibold">Upstream provider</label>
               <select
@@ -1470,7 +1471,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
               </button>
             </p>
           )}
-          {canSelectSimilarity && uploadSettingsReady && (
+          {canSelectSimilarity && (
             <fieldset disabled={submitting} className="mt-5">
               <legend className="text-sm font-semibold">Check type</legend>
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -1676,7 +1677,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
 
           {!uploadSettingsReady && (!requiresProviderChoice || provider) && (
             <p role="status" className="mt-5 text-sm text-muted-foreground">
-              {(uploadProvider.isError && !uploadProvider.data) || (provider === "originality_report" && reportPreferences.isError && !reportPreferences.data) ? (
+              {(!similarityOnlySelected && uploadProvider.isError && !uploadProvider.data) || (provider === "originality_report" && reportPreferences.isError && !reportPreferences.data) ? (
                 <>
                   Could not load report settings.{" "}
                   <button type="button" className="underline" onClick={() => {

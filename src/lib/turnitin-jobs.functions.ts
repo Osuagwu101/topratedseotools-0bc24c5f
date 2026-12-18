@@ -217,8 +217,12 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
 
     // Fail before reserving a prepaid credit or opening a Postpaid job when the provider session is stale
     // or the prepaid master account has no upstream slots.
-    const requiresChoice = requiresTurnitinProviderChoice(context.claims.email);
-    const provider = requiresChoice ? data.expectedProvider : await getActiveTurnitinUploadProvider(admin);
+    const usesSeparateSimilarityBilling = data.checkType === "similarity_only";
+    const provider = usesSeparateSimilarityBilling
+      ? "turnsdetect"
+      : requiresTurnitinProviderChoice(context.claims.email)
+        ? data.expectedProvider
+        : await getActiveTurnitinUploadProvider(admin);
     if (!provider) throw new Error("Select an upstream provider before submitting.");
     if (data.expectedProvider && data.expectedProvider !== provider) {
       throw new Error("The report provider changed. Review the updated report settings before submitting again.");
@@ -237,7 +241,6 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
     if (!useTurnsDetect && (data.wordCount ?? 0) > MAX_WORDS_PER_FILE) {
       throw new Error("Please split the document into parts of 50,000 words or fewer.");
     }
-    const usesSeparateSimilarityBilling = useTurnsDetect && data.checkType === "similarity_only";
     const similarityAccount = usesSeparateSimilarityBilling
       ? await admin.from("turnitin_similarity_accounts").select("enabled, available_credits, expires_at")
         .eq("user_id", context.userId).maybeSingle()
