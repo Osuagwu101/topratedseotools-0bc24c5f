@@ -259,7 +259,8 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   const similaritySelectionUnavailable = checkType === "similarity_only" && !canSelectSimilarity;
   const similarityOnlySelected = canSelectSimilarity && checkType === "similarity_only";
   const similarityCredits = similarityAccount.data?.availableCredits ?? 0;
-  const uploadSettingsReady = !!provider && settingsProvider === provider && !uploadProvider.isError;
+  // A failed background refetch (weak mobile network, 8s timeout) keeps the last good data; do not lock the form because of it.
+  const uploadSettingsReady = !!provider && settingsProvider === provider && (!uploadProvider.isError || !!uploadProvider.data);
   const reportPreferences = useQuery({
     queryKey: ["turnitin-report-preferences"],
     queryFn: ({ signal }) => getMyTurnitinReportPreferences({
@@ -1675,7 +1676,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
 
           {!uploadSettingsReady && (!requiresProviderChoice || provider) && (
             <p role="status" className="mt-5 text-sm text-muted-foreground">
-              {uploadProvider.isError || (provider === "originality_report" && reportPreferences.isError) ? (
+              {(uploadProvider.isError && !uploadProvider.data) || (provider === "originality_report" && reportPreferences.isError && !reportPreferences.data) ? (
                 <>
                   Could not load report settings.{" "}
                   <button type="button" className="underline" onClick={() => {
