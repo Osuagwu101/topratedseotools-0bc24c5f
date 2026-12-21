@@ -33,6 +33,8 @@ import {
 } from "@/lib/turnitin-originality.server";
 import { checkTurnsDetectBalance, downloadTurnsDetectReport, getTurnsDetectSubmissionStatus, submitTurnsDetectDocument, TurnsDetectAcceptanceUnknown, turnsDetectReadyForCustomerChecks } from "@/lib/turnsdetect-jobs.server";
 
+import { newPrivateSourceUpload, privateBucket } from "@/lib/private-r2-storage.server";
+
 const SOURCE_BUCKET = "turnitin-source";
 const REPORT_BUCKET = "turnitin-reports";
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
@@ -145,7 +147,7 @@ async function releaseReservation(
 
 async function removeSource(admin: any, path: string | null | undefined) {
   if (!path) return;
-  await admin.storage.from(SOURCE_BUCKET).remove([path]);
+  await (await privateBucket(admin, SOURCE_BUCKET)).remove([path]);
 }
 
 async function markExplicitPreAcceptanceFailure(
@@ -344,6 +346,8 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
     }
 
     try {
+      const uploadUrl = await newPrivateSourceUpload(sourcePath, data.sizeBytes, data.mimeType);
+      if (uploadUrl) return { jobId, bucket: SOURCE_BUCKET, path: sourcePath, token: "", uploadUrl };
       const { data: signed, error: signedError } = await admin.storage
         .from(SOURCE_BUCKET)
         .createSignedUploadUrl(sourcePath);
@@ -358,6 +362,7 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
         bucket: SOURCE_BUCKET,
         path: sourcePath,
         token: String(signed.token),
+        uploadUrl: null,
       };
     } catch (error) {
       if (billing.billingMode === "prepaid") {
@@ -506,8 +511,7 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
       if (claimError || !claim) throw new TurnsDetectAcceptanceUnknown();
     }
 
-    const { data: sourceBlob, error: downloadError } = await admin.storage
-      .from(SOURCE_BUCKET)
+    const { data: sourceBlob, error: downloadError } = await (await privateBucket(admin, SOURCE_BUCKET))
       .download(job.source_storage_path);
     if (downloadError || !sourceBlob) {
       const failure = new Error(
@@ -708,8 +712,7 @@ async function storeReport(
       type,
     );
     const sha256 = createHash("sha256").update(bytes).digest("hex");
-    const { error: uploadError } = await admin.storage
-      .from(REPORT_BUCKET)
+    const { error: uploadError } = await (await privateBucket(admin, REPORT_BUCKET))
       .upload(path, bytes, {
         contentType: "application/pdf",
         upsert: true,
