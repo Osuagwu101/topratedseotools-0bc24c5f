@@ -66,3 +66,11 @@ Compare launch and first-reply times with the existing native experience.
 Realtime voice/WebRTC parity, service-worker migration, multipart privacy filtering and endpoint
 query-schema parity with Claude remain open. The current strict policy blocks direct external
 sockets. This branch is an experimental HTTP pilot, with these native features still pending.
+
+## Native WebRTC voice changes
+
+The pilot bootstrap now enforces the dedicated TURN relay for new peer connections and later
+setConfiguration calls, with short-lived credentials issued to authenticated Account 1 pilot
+users only. The voice README describes configuration, credential lifetime and acceptance.
+The existing HTTP transport preserves native uploaded audio and returned speech bytes.
+A real ChatGPT call and successful media-relay acceptance remain pending.

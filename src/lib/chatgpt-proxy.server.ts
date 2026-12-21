@@ -693,7 +693,7 @@ async function exchangeLaunchTicket(request: Request, ticket: string) {
   return new Response(null, { status: 302, headers });
 }
 
-async function requireProxySession(request: Request) {
+export async function requireProxySession(request: Request) {
   const cookies = parseCookieHeader(request);
   const token = cookies.get(CHATGPT_PROXY_COOKIE);
   const deviceFingerprint = cookies.get(CHATGPT_DEVICE_COOKIE);

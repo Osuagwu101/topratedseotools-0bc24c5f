@@ -41,3 +41,35 @@ test('the private relay refuses missing credentials, imported cookies and other 
     await new Promise(resolve=>server.close(resolve));
   }
 });
+
+test('native dictation uploads and speech audio responses preserve their binary payloads', async () => {
+  const secret = 'synthetic-audio-key'.padEnd(40,'x');
+  const recorded = Buffer.from([0,1,2,127,128,255]);
+  const spoken = Buffer.from([73,68,51,0,255,1]);
+  const server = startRelay({port:0,secret,browser:{
+    async relay(input,request,response) {
+      assert.equal(input.method,'POST');
+      assert.equal(input.headers['content-type'],'audio/webm');
+      assert.deepEqual(Buffer.from(input.bodyBase64,'base64'),recorded);
+      response.writeHead(200,{'Content-Type':'audio/mpeg','Cache-Control':'no-store'});
+      response.end(spoken);
+    },
+  }});
+  await new Promise(resolve=>server.once('listening',resolve));
+  try {
+    const response=await fetch('http://127.0.0.1:'+server.address().port+'/request',{
+      method:'POST',headers:{Authorization:'Bearer '+secret},
+      body:JSON.stringify({
+        account:'account_1',path:'/backend-api/transcribe',method:'POST',
+        headers:{'content-type':'audio/webm','user-agent':'writer-device'},
+        bodyBase64:recorded.toString('base64'),
+      }),
+    });
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('content-type'),'audio/mpeg');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),spoken);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve=>server.close(resolve));
+  }
+});
