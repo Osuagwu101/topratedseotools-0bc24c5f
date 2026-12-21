@@ -2303,6 +2303,22 @@ function LongFileAiUnavailable() {
   );
 }
 
+function HistoryProviderLabel({ provider }: { provider: TurnitinJobRow["upstream_provider"] }) {
+  const label = provider === "originality_report" ? "Originality.report"
+    : provider === "turnsdetect_api" ? "TurnsDetect API"
+    : provider === "turnsdetect" ? "TurnsDetect" : null;
+  if (!label) return null;
+  return (
+    <abbr
+      title={label}
+      aria-label={label}
+      className="mt-0.5 inline-block rounded bg-muted px-1.5 text-[10px] font-medium text-muted-foreground no-underline"
+    >
+      {provider === "originality_report" ? "OR" : "TD"}
+    </abbr>
+  );
+}
+
 function HistoryRow({
   job, downloadingReport, onDownload, downloadingOriginal, onDownloadOriginal, retryingJob, onRetry, onDelete,
 }: {
@@ -2332,6 +2348,7 @@ function HistoryRow({
         <div className="break-words font-medium" title={job.display_name || job.original_filename}>
           {job.display_name || job.original_filename}
         </div>
+        <HistoryProviderLabel provider={job.upstream_provider} />
         {job.word_count != null ? (
           <div className="mt-0.5 text-[11px] text-muted-foreground">{job.word_count.toLocaleString()} words</div>
         ) : null}
@@ -2426,6 +2443,7 @@ function HistoryCard({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="break-words text-sm font-medium">{job.display_name || job.original_filename}</div>
+          <HistoryProviderLabel provider={job.upstream_provider} />
           {job.word_count != null ? (
             <div className="text-[11px] text-muted-foreground">{job.word_count.toLocaleString()} words</div>
           ) : null}
