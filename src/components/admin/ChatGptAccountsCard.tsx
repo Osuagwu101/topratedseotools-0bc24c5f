@@ -100,11 +100,11 @@ export function ChatGptAccountsCard() {
     } finally { setActionBusy(false); }
   }
   return <div className="space-y-4">
-    <h3 className="font-semibold">ChatGPT proxy accounts</h3>
+    <h3 className="font-semibold">ChatGPT archive accounts</h3>
     {failing.length ? <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-800">
-      Warning: ChatGPT is not accepting the saved login for {failing.map(([k]) => k.replace("account_", "Account ")).join(", ")}. Writers on {failing.length > 1 ? "those accounts" : "that account"} cannot use ChatGPT until you paste a fresh session and click Save / replace.
+      Archive access needs a fresh login for {failing.map(([k]) => k.replace("account_", "Account ")).join(", ")}.
     </div> : null}
-    <p className="text-sm text-muted-foreground">Save each account's authorised session separately. Verify Account 2 and Account 3 before assigning writers. Refreshing or revoking one account affects its own launches. Sessions are encrypted and never displayed after saving.</p>
+    <p className="text-sm text-muted-foreground">The writer workspace uses the server’s OpenAI API connection. These saved sessions support legacy chat backups. Sessions are encrypted and never displayed after saving.</p>
     {error ? <p role="alert">Could not load ChatGPT accounts.</p> : <div className="grid gap-4 lg:grid-cols-3">{data?.accounts.map(a => {
       const account = a.account_key as Account;
       const saving = activeOperation?.account_key === account;

@@ -1,3 +1,4 @@
+import { chatGptApiCredential } from "./chatgpt-responses.server";
 import { isChatGptWorkModeRequest, routeToRegularChatGpt } from "./chatgpt-work-mode";
 import { readChatGptWorkModeEnabled } from "./chatgpt-work-mode.server";
 import { fetchWithNetworkRetry, networkErrorCode } from "./chatgpt-upstream-retry";
@@ -459,6 +460,7 @@ export async function createChatGPTProxyLaunch(
   userId: string,
   appDeviceFingerprint?: string | null,
   diagnosticSessionId?: string,
+  privateWorkspace = false,
 ) {
   await requireToolEnabled();
   const diagnostic = diagnosticSessionId
@@ -478,9 +480,15 @@ export async function createChatGPTProxyLaunch(
     );
   }
 
-  // Fail before issuing a ticket if Admin has not stored a usable session.
+  // Check the selected provider transport before issuing a ticket.
   if(!isChatGptProviderAccount(controls.provider_account_key))throw Error("Invalid ChatGPT account assignment.");
-  await loadEncryptedChatGPTSession(controls.provider_account_key);
+  if (privateWorkspace) {
+    if (!diagnostic && !chatGptApiCredential()) {
+      throw new Error("The private ChatGPT workspace is temporarily unavailable. Contact Admin.");
+    }
+  } else {
+    await loadEncryptedChatGPTSession(controls.provider_account_key);
+  }
 
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(
@@ -586,7 +594,7 @@ function deviceCookie(fingerprint: string, cookiePath: string) {
   ].join("; ");
 }
 
-async function exchangeLaunchTicket(request: Request, ticket: string) {
+export async function exchangeLaunchTicket(request: Request, ticket: string, privateWorkspace = false) {
   const nowIso = new Date().toISOString();
   const { data: row } = await (supabaseAdmin as any)
     .from("chatgpt_proxy_sessions")
@@ -645,7 +653,7 @@ async function exchangeLaunchTicket(request: Request, ticket: string) {
   }
 
   try {
-    await loadEncryptedChatGPTSession(row.provider_account_key);
+    if (!privateWorkspace) await loadEncryptedChatGPTSession(row.provider_account_key);
   } catch {
     return unavailable(request, "GPT-01");
   }
@@ -686,11 +694,11 @@ async function exchangeLaunchTicket(request: Request, ticket: string) {
     proxyCookie(sessionToken, sessionExpiresAt, cookiePath),
   );
   headers.append("Set-Cookie", deviceCookie(deviceFingerprint, cookiePath));
-  headers.append("Set-Cookie", CHATGPT_STORAGE_RESET_COOKIE + "=1; Path=" + cookiePath + "; Max-Age=300; HttpOnly; Secure; SameSite=Lax");
+  if (!privateWorkspace) headers.append("Set-Cookie", CHATGPT_STORAGE_RESET_COOKIE + "=1; Path=" + cookiePath + "; Max-Age=300; HttpOnly; Secure; SameSite=Lax");
   return new Response(null, { status: 302, headers });
 }
 
-async function requireProxySession(request: Request) {
+export async function requireProxySession(request: Request) {
   const cookies = parseCookieHeader(request);
   const token = cookies.get(CHATGPT_PROXY_COOKIE);
   const deviceFingerprint = cookies.get(CHATGPT_DEVICE_COOKIE);

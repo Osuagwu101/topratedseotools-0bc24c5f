@@ -1,4 +1,4 @@
-import {createHash,randomBytes} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {supabaseAdmin} from '@/integrations/supabase/client.server';
 import {encryptChatGptSession,decryptChatGptSession} from './chatgpt-session.server';
 import {historyMessages,isHistoryId,mergeSnapshots,validSnapshot,type HistorySnapshot} from './chatgpt-history-model';
@@ -121,4 +121,61 @@ export async function historyIssue(userId:string,account:ChatGptProviderAccount,
 }
 export async function unresolvedHistoryCount(userId:string) {
  const {count,error}=await db().from('chatgpt_history_backup_issues').select('*',{count:'exact',head:true}).eq('user_id',userId).eq('status','upstream_missing');fail(error);return count??0;
+}
+
+/** Store API replies in the same owner-scoped encrypted history as archived chats. */
+export async function savePrivateChatTurn(
+  userId: string,
+  previous: Awaited<ReturnType<typeof savedThread>>,
+  prompt: string,
+  answer: string,
+) {
+  const id = previous?.id ?? randomUUID();
+  const now = new Date();
+  const timestamp = now.getTime() / 1000;
+  const mapping = { ...previous?.snapshot.mapping };
+  const title = previous?.title ?? Array.from(prompt.replace(/\s+/g, " ")).slice(0, 80).join("");
+  let parent: string | null = previous?.snapshot.current_node ?? null;
+
+  for (const [role, text] of [["user", prompt], ["assistant", answer]] as const) {
+    const messageId = randomUUID();
+    if (parent && mapping[parent]) {
+      const node = mapping[parent];
+      mapping[parent] = { ...node, children: [...(node.children ?? []), messageId] };
+    }
+    mapping[messageId] = {
+      id: messageId,
+      parent,
+      children: [],
+      message: {
+        id: messageId,
+        author: { role },
+        content: { content_type: "text", parts: [text] },
+        create_time: timestamp,
+      },
+    };
+    parent = messageId;
+  }
+
+  const snapshot: HistorySnapshot = {
+    ...previous?.snapshot, id, conversation_id: id, title, mapping,
+    current_node: parent!, create_time: previous?.snapshot.create_time ?? timestamp, update_time: timestamp,
+  };
+  const fields = {
+    title,
+    encrypted_snapshot: encryptChatGptSession(JSON.stringify({
+      kind: "chatgpt-history-v1", id, user_id: userId, snapshot,
+    })),
+    version: (previous?.version ?? 0) + 1,
+    latest_provider_identity: "toprated-responses-api",
+    latest_upstream_id: id,
+    updated_at: now.toISOString(),
+  };
+  const query = db().from("chatgpt_history_threads");
+  const result = previous
+    ? await query.update(fields).eq("id", id).eq("user_id", userId)
+      .eq("version", previous.version).select("id").maybeSingle()
+    : await query.insert({ id, user_id: userId, ...fields }).select("id").maybeSingle();
+  fail(result.error);
+  return result.data ? id : null;
 }

@@ -16,10 +16,9 @@ import {
 import { phraslyProxyBootstrapResponse } from "./lib/phrasly-proxy-bootstrap.server";
 import {
   ensureChatGptAppDeviceResponse,
-  handleChatGPTProxyRequest,
   isDedicatedChatGPTProxyRequest,
 } from "./lib/chatgpt-proxy.server";
-import { chatgptProxyBootstrapResponse } from "./lib/chatgpt-proxy-bootstrap.server";
+import { handleChatGptWorkspace, retiredChatGptBootstrap } from "./lib/chatgpt-workspace.server";
 import {
   handleGrammarlyProxyRequest,
   isDedicatedGrammarlyProxyRequest,
@@ -124,12 +123,7 @@ export default {
       }
 
       if (url.pathname === "/api/chatgpt-proxy-bootstrap") {
-        if (request.method !== "GET") {
-          return new Response("Method not allowed", { status: 405 });
-        }
-        return chatgptProxyBootstrapResponse(
-          dedicatedChatGPTHost ? "" : "/api/chatgpt-proxy",
-        );
+        return retiredChatGptBootstrap();
       }
 
       // Dedicated proxy origins route every request through their fixed-host
@@ -141,7 +135,7 @@ export default {
         return await handlePhraslyProxyRequest(request);
       }
       if (dedicatedChatGPTHost) {
-        return await handleChatGPTProxyRequest(request);
+        return await handleChatGptWorkspace(request);
       }
 
       if (
@@ -162,7 +156,7 @@ export default {
         url.pathname === "/api/chatgpt-proxy" ||
         url.pathname.startsWith("/api/chatgpt-proxy/")
       ) {
-        return await handleChatGPTProxyRequest(request);
+        return await handleChatGptWorkspace(request);
       }
 
       const handler = await getServerEntry();

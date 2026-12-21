@@ -108,8 +108,9 @@ assert(
 );
 assert(
   server.includes('url.pathname === "/api/chatgpt-proxy"') &&
-    server.includes("handleChatGPTProxyRequest"),
-  "Phase 3 proxy is intercepted at the server entrypoint",
+    server.includes("handleChatGptWorkspace") &&
+    !server.includes("handleChatGPTProxyRequest"),
+  "Legacy ChatGPT proxy URLs use the private workspace entrypoint",
 );
 
 assert(

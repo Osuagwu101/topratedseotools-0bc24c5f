@@ -50,7 +50,7 @@ jobs:
         run: node --experimental-strip-types --test tests/turnitin-postpaid-checkout-recovery.test.ts
 
       - name: Turnitin original submission downloads
-        run: node --experimental-strip-types --test tests/turnitin-original-download.test.mjs
+        run: bun test tests/turnitin-original-download.test.mjs
 
       - name: Turnitin download filenames
         run: node --experimental-strip-types --test tests/turnitin-file-download.test.mjs
