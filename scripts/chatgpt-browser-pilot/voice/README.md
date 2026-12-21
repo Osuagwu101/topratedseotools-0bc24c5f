@@ -31,7 +31,17 @@ be observed and reviewed before it is admitted by the pilot. No socket path is g
 Deployment requires a separate TURN host/service and the normal provider login on the pilot
 Chrome profile. Native chat, dictation, Read Aloud and full-duplex voice each need acceptance.
 
-A separate local Chromium media fixture attempted audio in both directions through a local TURN
-server. Neither peer formed an ICE connection and no audio packets were received. This is an
-unresolved media acceptance result. Passing configuration tests must not be presented as passing
-voice playback. No real OpenAI voice session was opened in this test.
+The synthetic media fixture now passes on the isolated server test. Two headless Chromium peers
+exchange generated audio through a temporary authenticated TURN server. Both peers report a
+connected state, selected relay candidates, received audio packets and positive audio energy.
+The fixture uses the actual pilot voice policy and bootstrap. No real OpenAI session is involved.
+
+The initial restricted-executor failure was traced to blocked network-interface enumeration.
+The server test uses a fresh disposable Chrome profile and loopback test services. It does not
+reuse provider profiles. Test-only TURN dependencies are installed in a separate directory.
+Set CHATGPT_MEDIA_TEST_RUNTIME to that directory and CHATGPT_MEDIA_TEST_BROWSER to Chrome,
+then run the media-e2e.ts file with Bun. The fixture exits nonzero on media failure.
+
+Authenticated ChatGPT acceptance remains blocked. No signed-in ChatGPT pilot profile exists on the
+server, and the pilot and voice hostnames do not currently resolve. Native signaling, dictation,
+Read Aloud, and a real provider voice conversation remain unverified.
