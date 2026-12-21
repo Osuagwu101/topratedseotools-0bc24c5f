@@ -834,14 +834,21 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
           },
         });
 
-        const { error: uploadError } = await supabase.storage
-          .from(intent.bucket)
-          .uploadToSignedUrl(intent.path, intent.token, selectedFile, {
-            contentType: mimeForFile(selectedFile),
+        if (intent.uploadUrl) {
+          const uploaded = await fetch(intent.uploadUrl, {
+            method: "PUT",
+            body: selectedFile,
+            credentials: "omit",
+            referrerPolicy: "no-referrer",
           });
-
-        if (uploadError) {
-          throw new Error(`Private document upload failed: ${uploadError.message}`);
+          if (!uploaded.ok) throw new Error(`Private document upload failed (HTTP ${uploaded.status}).`);
+        } else {
+          const { error: uploadError } = await supabase.storage
+            .from(intent.bucket)
+            .uploadToSignedUrl(intent.path, intent.token, selectedFile, {
+              contentType: mimeForFile(selectedFile),
+            });
+          if (uploadError) throw new Error(`Private document upload failed: ${uploadError.message}`);
         }
         sourceUploaded = true;
 

@@ -352,13 +352,9 @@ export const getMyTurnitinReportDownload = createServerFn({ method: "POST" })
       "@/integrations/supabase/client.server"
     );
     const admin = supabaseAdmin as any;
-    const { readPrivateR2Pilot, privateR2PilotDownloadUrl } = await import("@/lib/private-r2-pilot.server");
-    if (report.storage_path.startsWith(`${context.userId}/${report.job_id}/`)) {
-      const bytes = await readPrivateR2Pilot(report.storage_bucket, report.storage_path);
-      if (bytes) return { url: privateR2PilotDownloadUrl(bytes), filename, reportType: report.report_type as TurnitinReportType };
-    }
-    const { data: signed, error: signedError } = await admin.storage
-      .from(report.storage_bucket)
+    const { privateBucket } = await import("@/lib/private-r2-storage.server");
+    if (!report.storage_path.startsWith(`${context.userId}/${report.job_id}/`)) throw new Error("Invalid report location.");
+    const { data: signed, error: signedError } = await (await privateBucket(admin, report.storage_bucket))
       .createSignedUrl(report.storage_path, 60, {
         download: filename,
       });
@@ -410,9 +406,10 @@ export const deleteMyTurnitinCheck = createServerFn({ method: "POST" })
       .maybeSingle();
     if (updateError || !deleted) throw new Error("Could not delete this check. Please retry.");
 
+    const { privateBucket } = await import("@/lib/private-r2-storage.server");
     // Remove the retained original after hiding the check, so new links are refused.
     if (job.source_storage_bucket === "turnitin-source" && job.source_storage_path) {
-      const { error: sourceError } = await admin.storage.from("turnitin-source").remove([job.source_storage_path]);
+      const { error: sourceError } = await (await privateBucket(admin, "turnitin-source")).remove([job.source_storage_path]);
       if (sourceError) console.error("[Turnitin] Original cleanup failed", sourceError.message);
     }
     // Revoke the customer's future report downloads and clean stored PDF
@@ -427,8 +424,7 @@ export const deleteMyTurnitinCheck = createServerFn({ method: "POST" })
     }
     for (const report of reports ?? []) {
       if (!report.storage_bucket || !report.storage_path) continue;
-      const { error: storageError } = await admin.storage
-        .from(report.storage_bucket)
+      const { error: storageError } = await (await privateBucket(admin, report.storage_bucket))
         .remove([report.storage_path]);
       if (storageError) {
         console.error("[Turnitin] Stored report cleanup failed", storageError.message);
