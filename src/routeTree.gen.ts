@@ -39,6 +39,7 @@ import { Route as ToolsSlugRouteImport } from './routes/tools.$slug'
 import { Route as PayTokenRouteImport } from './routes/pay.$token'
 import { Route as BlogSearchRouteImport } from './routes/blog.search'
 import { Route as BlogSlugRouteImport } from './routes/blog.$slug'
+import { Route as ApiPrivateObjectRouteImport } from './routes/api.private-object'
 import { Route as AdminTurnitinPurchasesRouteImport } from './routes/admin.turnitin-purchases'
 import { Route as AdminTurnitinCreditsRouteImport } from './routes/admin.turnitin-credits'
 import { Route as AdminTurnitinBillingRouteImport } from './routes/admin.turnitin-billing'
@@ -277,6 +278,11 @@ const BlogSlugRoute = BlogSlugRouteImport.update({
   id: '/$slug',
   path: '/$slug',
   getParentRoute: () => BlogRoute,
+} as any)
+const ApiPrivateObjectRoute = ApiPrivateObjectRouteImport.update({
+  id: '/api/private-object',
+  path: '/api/private-object',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AdminTurnitinPurchasesRoute = AdminTurnitinPurchasesRouteImport.update({
   id: '/admin/turnitin-purchases',
@@ -797,6 +803,7 @@ export interface FileRoutesByFullPath {
   '/admin/turnitin-billing': typeof AdminTurnitinBillingRoute
   '/admin/turnitin-credits': typeof AdminTurnitinCreditsRoute
   '/admin/turnitin-purchases': typeof AdminTurnitinPurchasesRoute
+  '/api/private-object': typeof ApiPrivateObjectRoute
   '/blog/$slug': typeof BlogSlugRoute
   '/blog/search': typeof BlogSearchRoute
   '/pay/$token': typeof PayTokenRoute
@@ -909,6 +916,7 @@ export interface FileRoutesByTo {
   '/admin/turnitin-billing': typeof AdminTurnitinBillingRoute
   '/admin/turnitin-credits': typeof AdminTurnitinCreditsRoute
   '/admin/turnitin-purchases': typeof AdminTurnitinPurchasesRoute
+  '/api/private-object': typeof ApiPrivateObjectRoute
   '/blog/$slug': typeof BlogSlugRoute
   '/blog/search': typeof BlogSearchRoute
   '/pay/$token': typeof PayTokenRoute
@@ -1031,6 +1039,7 @@ export interface FileRoutesById {
   '/admin/turnitin-billing': typeof AdminTurnitinBillingRoute
   '/admin/turnitin-credits': typeof AdminTurnitinCreditsRoute
   '/admin/turnitin-purchases': typeof AdminTurnitinPurchasesRoute
+  '/api/private-object': typeof ApiPrivateObjectRoute
   '/blog/$slug': typeof BlogSlugRoute
   '/blog/search': typeof BlogSearchRoute
   '/pay/$token': typeof PayTokenRoute
@@ -1153,6 +1162,7 @@ export interface FileRouteTypes {
     | '/admin/turnitin-billing'
     | '/admin/turnitin-credits'
     | '/admin/turnitin-purchases'
+    | '/api/private-object'
     | '/blog/$slug'
     | '/blog/search'
     | '/pay/$token'
@@ -1265,6 +1275,7 @@ export interface FileRouteTypes {
     | '/admin/turnitin-billing'
     | '/admin/turnitin-credits'
     | '/admin/turnitin-purchases'
+    | '/api/private-object'
     | '/blog/$slug'
     | '/blog/search'
     | '/pay/$token'
@@ -1386,6 +1397,7 @@ export interface FileRouteTypes {
     | '/admin/turnitin-billing'
     | '/admin/turnitin-credits'
     | '/admin/turnitin-purchases'
+    | '/api/private-object'
     | '/blog/$slug'
     | '/blog/search'
     | '/pay/$token'
@@ -1501,6 +1513,7 @@ export interface RootRouteChildren {
   AdminTurnitinBillingRoute: typeof AdminTurnitinBillingRoute
   AdminTurnitinCreditsRoute: typeof AdminTurnitinCreditsRoute
   AdminTurnitinPurchasesRoute: typeof AdminTurnitinPurchasesRoute
+  ApiPrivateObjectRoute: typeof ApiPrivateObjectRoute
   PayTokenRoute: typeof PayTokenRoute
   AdminIndexRoute: typeof AdminIndexRoute
   ApiDiagOneClickE2e8c54e3bf2a704b8cb468db34d36a1c7aRoute: typeof ApiDiagOneClickE2e8c54e3bf2a704b8cb468db34d36a1c7aRoute
@@ -1729,6 +1742,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/blog/$slug'
       preLoaderRoute: typeof BlogSlugRouteImport
       parentRoute: typeof BlogRoute
+    }
+    '/api/private-object': {
+      id: '/api/private-object'
+      path: '/api/private-object'
+      fullPath: '/api/private-object'
+      preLoaderRoute: typeof ApiPrivateObjectRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/admin/turnitin-purchases': {
       id: '/admin/turnitin-purchases'
@@ -2613,6 +2633,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminTurnitinBillingRoute: AdminTurnitinBillingRoute,
   AdminTurnitinCreditsRoute: AdminTurnitinCreditsRoute,
   AdminTurnitinPurchasesRoute: AdminTurnitinPurchasesRoute,
+  ApiPrivateObjectRoute: ApiPrivateObjectRoute,
   PayTokenRoute: PayTokenRoute,
   AdminIndexRoute: AdminIndexRoute,
   ApiDiagOneClickE2e8c54e3bf2a704b8cb468db34d36a1c7aRoute:

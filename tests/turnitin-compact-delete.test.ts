@@ -37,7 +37,8 @@ ok(functions.includes('deleteMyTurnitinCheck = createServerFn({ method: "POST" }
   "authenticated delete is owner-only and finished-check-only");
 ok(functions.includes('.is("history_deleted_at", null)') &&
   functions.includes('if (job?.history_deleted_at) throw new Error') &&
-  functions.includes('admin.storage') &&
+  functions.includes('privateBucket(admin, report.storage_bucket)') &&
+  functions.includes('.createSignedUrl(report.storage_path, 60') &&
   !functions.includes('.delete().eq("id", data.jobId)'),
   "deleted checks disappear and report downloads stop without erasing billing linkage");
 ok(migration.includes("ADD COLUMN IF NOT EXISTS history_deleted_at") &&
