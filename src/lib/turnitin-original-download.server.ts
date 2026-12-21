@@ -10,6 +10,9 @@ export async function prepareTurnitinOriginalDownload(db: any, admin: any, userI
       !String(job.source_storage_path).startsWith(`${userId}/${jobId}/`))
     throw new Error("The original file is no longer available for this check.");
   const filename = String(job.original_filename || "submission").replace(/[\\/\0\r\n]/g, "_").slice(0, 255);
+  const { readPrivateR2Pilot, privateR2PilotDownloadUrl } = await import("@/lib/private-r2-pilot.server");
+  const bytes = await readPrivateR2Pilot("turnitin-source", job.source_storage_path);
+  if (bytes) return { url: privateR2PilotDownloadUrl(bytes), filename };
   const { data: signed, error: storageError } = await admin.storage.from("turnitin-source")
     .createSignedUrl(job.source_storage_path, 60, { download: filename });
   if (storageError || !signed?.signedUrl)
