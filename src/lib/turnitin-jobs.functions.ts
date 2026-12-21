@@ -347,7 +347,7 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
 
     try {
       const uploadUrl = await newPrivateSourceUpload(sourcePath, data.sizeBytes, data.mimeType);
-      if (uploadUrl) return { jobId, bucket: SOURCE_BUCKET, path: sourcePath, token: "", uploadUrl };
+      // A tab opened before the R2 update still uses the Supabase staging token.
       const { data: signed, error: signedError } = await admin.storage
         .from(SOURCE_BUCKET)
         .createSignedUploadUrl(sourcePath);
@@ -362,7 +362,7 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
         bucket: SOURCE_BUCKET,
         path: sourcePath,
         token: String(signed.token),
-        uploadUrl: null,
+        uploadUrl,
       };
     } catch (error) {
       if (billing.billingMode === "prepaid") {
