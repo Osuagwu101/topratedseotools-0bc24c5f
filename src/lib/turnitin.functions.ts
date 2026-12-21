@@ -352,6 +352,11 @@ export const getMyTurnitinReportDownload = createServerFn({ method: "POST" })
       "@/integrations/supabase/client.server"
     );
     const admin = supabaseAdmin as any;
+    const { readPrivateR2Pilot, privateR2PilotDownloadUrl } = await import("@/lib/private-r2-pilot.server");
+    if (report.storage_path.startsWith(`${context.userId}/${report.job_id}/`)) {
+      const bytes = await readPrivateR2Pilot(report.storage_bucket, report.storage_path);
+      if (bytes) return { url: privateR2PilotDownloadUrl(bytes), filename, reportType: report.report_type as TurnitinReportType };
+    }
     const { data: signed, error: signedError } = await admin.storage
       .from(report.storage_bucket)
       .createSignedUrl(report.storage_path, 60, {

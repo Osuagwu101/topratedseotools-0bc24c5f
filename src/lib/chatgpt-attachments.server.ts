@@ -282,8 +282,11 @@ export async function readAttachment(userId: string, threadId: string, id: strin
   const ref = descriptor(row, userId, threadId),
     expected = userId + "/" + threadId + "/" + id + ".json";
   if (row.storage_key !== expected) throw Error("Invalid attachment location.");
-  const blob = check(await db().storage.from(BUCKET).download(expected));
-  const e = JSON.parse(decryptChatGptSession(await blob.text()));
+  const { readPrivateR2Pilot } = await import("@/lib/private-r2-pilot.server");
+  const pilotBytes = await readPrivateR2Pilot(BUCKET, expected);
+  const encrypted = pilotBytes?.toString("utf8") ??
+    await check(await db().storage.from(BUCKET).download(expected)).text();
+  const e = JSON.parse(decryptChatGptSession(encrypted));
   if (
     e.kind !== "chatgpt-attachment-bytes-v1" ||
     e.id !== id ||
