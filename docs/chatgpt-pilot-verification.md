@@ -1,6 +1,6 @@
 # ChatGPT pilot verification
 
-Verified on 21 December 2026 against the experimental Account 1 branch.
+Latest status: 22 December 2026, isolated Account 1 branch. Synthetic media results below were obtained on 21 December; subsequent native checks are dated in their sections.
 
 | Check | Result |
 | --- | --- |
@@ -12,8 +12,8 @@ Verified on 21 December 2026 against the experimental Account 1 branch.
 | Short-lived credentials and relay-only constructor/reconfiguration | Passed |
 | Binary audio request and response transport | Passed |
 | Synthetic two-way audio through TURN | Passed, process exit 0 |
-| Real signed-in ChatGPT voice conversation | Blocked, no signed-in pilot profile |
-| Public pilot deployment | Blocked, pilot hostnames do not resolve |
+| Real signed-in ChatGPT voice conversation | Pending real provider media test |
+| Public pilot deployment | Active, HTTPS and TURN reachability verified |
 
 The reproducible media fixture imports the actual pilot voice policy. It starts a temporary TURN
 server on loopback, creates two peers in a fresh headless Chrome profile, generates audio in both
@@ -173,3 +173,43 @@ The independent provider verifier still reported normal owner sign-in required (
 endpoint 200 JSON, no provider challenge, no authenticated token; verifier exit 2). The refresh
 process failure is fixed, but successful owner reauthentication and authenticated native/voice
 acceptance remain outstanding.
+
+
+## Authenticated native acceptance and transport fixes — 22 December 2026
+
+Normal owner sign-in succeeded in the dedicated Account 1 browser. The private verifier returned
+an authenticated provider session and exit 0. The temporary admin screen services and SSH tunnel
+were closed without stopping the provider browser. The session was still authenticated on a
+later check at 12:17 UTC. The test access had expired and was cleaned up as designed.
+
+Authenticated backend acceptance exposed a remaining pilot-only legacy cookie check: the handler
+tried to normalize an empty exported-cookie bundle. That path now skips vault/cookie parsing only
+when the isolated browser pilot is enabled. Production continues its existing vault validation.
+A TypeScript check and production build passed. The verified build archive SHA-256 was
+1a4b6363934edbe43c03caef0db94be50d598a31a9ef3cd93a2217f7bb75e52f.
+It was installed only in the pilot checkout, retaining its previous output for rollback and
+verifying unchanged hashes of both protected production vhosts.
+
+The QA helper now persists and reuses a single synthetic device fingerprint. Previously repeated
+helper runs correctly triggered the normal two-device suspension rule because each run generated
+a new device. Only that disposable fixture was removed/recreated; no production limit was raised.
+Two consecutive public checks then passed with one registered device and authenticated backend
+HTTP 200, plus ticket exchange, bootstrap, voice configuration, cross-site and replay checks.
+
+In the connected native writer browser, a synthetic message requested exactly PILOT_OK_20261222.
+The native client showed the actual exact assistant answer. The answer survived a full reload.
+The new writer's sidebar contained only its test conversation. Read Aloud was invoked, but no
+media evidence has yet established playback; upload, dictation and real voice acceptance remain
+outstanding. No real writer content or microphone input was used.
+
+Cold-start diagnostics identified local relay-capacity 429 responses for concurrent public
+versioned JS/CSS downloads and API traffic. Temporary route/status logging captured no query,
+headers, cookies or request bodies, and was removed after diagnosis. A new pilot transport branch
+fetches only hashed public JS/CSS server-side with cookies/credentials omitted, query removed and
+only basic asset headers retained. Provider APIs and non-versioned/mutating asset paths still use
+the private browser. Regression tests cover those boundaries; TypeScript and a full build passed.
+Deployment and cold-start acceptance of that asset change are pending verified transfer.
+
+A real-native-voice fixture is prepared to use a disposable browser, a synthetic WAV microphone,
+relay-only ICE statistics and actual provider media. It never reuses the provider profile and
+must not be described as passed before its actual run succeeds.

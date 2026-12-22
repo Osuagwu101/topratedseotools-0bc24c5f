@@ -132,3 +132,15 @@ disabled for this pilot browser using launch flags. Keep the browser sandbox ena
 its dedicated profile and never apply these changes to production browser units. Recheck
 restart counters and memory events during authenticated acceptance, rather than treating a
 successful service start as proof that sign-in remains stable.
+
+
+Normal Account 1 owner sign-in is verified. The native page produced an exact synthetic reply
+and restored it after reload. Provider APIs now use the browser-owned login without parsing
+an empty cookie export. The QA helper reuses one synthetic device identity across repeated
+checks; it does not relax the normal device limit. Its private launch-file mode is intended only
+for the authorised test controller, never for distribution to writers or public links.
+
+Cold-start hashed public JS/CSS bundles are fetched separately with no cookies, bearer, writer
+metadata, query parameters or referrer. The private authenticated browser remains mandatory
+for provider APIs, HTML and non-versioned/state-changing paths. Test this from a fresh browser
+profile to establish that initial API traffic no longer hits the relay's capacity limit.

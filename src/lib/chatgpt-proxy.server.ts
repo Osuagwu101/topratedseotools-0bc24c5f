@@ -1317,14 +1317,16 @@ export async function handleChatGPTProxyRequest(request: Request) {
   let cookieHeader = "";
   let sessionSnapshot = "";
   try {
-    const encrypted = chatGptPilotEnabled() ? "" : await loadEncryptedChatGPTSession(account);
-    sessionSnapshot=encrypted;
-    const plaintext = chatGptPilotEnabled() ? JSON.stringify({version:2,cookies:[],session_tokens:{storage:{localStorage:{},sessionStorage:{}}}}) : decryptChatGptSession(encrypted);
-    cookieHeader = buildChatGPTCookieHeader(
-      plaintext,
-      target.toString(),
-      !isSecondaryHost,
-    );
+    // The pilot browser owns its login. Never parse an empty export as a vault session.
+    if (!chatGptPilotEnabled()) {
+      const encrypted = await loadEncryptedChatGPTSession(account);
+      sessionSnapshot = encrypted;
+      cookieHeader = buildChatGPTCookieHeader(
+        decryptChatGptSession(encrypted),
+        target.toString(),
+        !isSecondaryHost,
+      );
+    }
   } catch {
     await recordChatGPTProxyDiagnostic(
       String(proxySession.id),

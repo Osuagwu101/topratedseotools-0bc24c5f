@@ -40,6 +40,20 @@ export async function fetchChatGptPilot(input: string | URL | Request, init?: Re
   assertChatGptPilotConfiguration();
   const url = new URL(input instanceof Request ? input.url : input.toString());
   if (url.origin !== "https://chatgpt.com") return fetch(input, init);
+  const method = (init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+  // Public versioned bundles do not need the provider's logged-in browser. Keeping
+  // their cold-start burst off the browser prevents it from starving API traffic.
+  if (["GET", "HEAD"].includes(method) && url.pathname.startsWith("/cdn/assets/") &&
+      /\/(?:[A-Za-z0-9_-]+\.)?[a-f0-9]{8,64}\.(?:m?js|css)$/.test(url.pathname)) {
+    const clean = new Headers();
+    const source = new Headers(init?.headers);
+    for (const name of ["accept", "range", "if-none-match", "if-modified-since"]) {
+      const value = source.get(name); if (value) clean.set(name, value);
+    }
+    url.search = ""; url.hash = "";
+    return fetch(url, { method, headers: clean, signal: init?.signal,
+      credentials: "omit", referrerPolicy: "no-referrer", redirect: "error" });
+  }
   const headers: Record<string,string> = {};
   for (const [name,value] of new Headers(init?.headers)) {
     if (protocol.has(name)) headers[name] = value;

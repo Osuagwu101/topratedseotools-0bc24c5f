@@ -37,3 +37,27 @@ test("pilot guards reject account two and a production hostname, with no upstrea
     globalThis.fetch=original;
   }
 });
+
+test('public hashed bundles cannot starve the browser or forward writer metadata', async () => {
+  const saved={...process.env}, original=globalThis.fetch;
+  const seen:Array<{url:string,init?:RequestInit}>=[];
+  globalThis.fetch=(async(url,init)=>{seen.push({url:String(url),init});return new Response('fixture');}) as typeof fetch;
+  try {
+    Object.assign(process.env,{CHATGPT_BROWSER_PILOT:'1',CHATGPT_PROXY_PUBLIC_ORIGIN:'https://chatgpt-pilot.topratedseotools.com',
+      CHATGPT_PILOT_RELAY_URL:'http://127.0.0.1:6139/request',CHATGPT_PILOT_RELAY_KEY:'test'.padEnd(40,'x'),
+      CHATGPT_STRICT_BROWSER_PRIVACY:'1',CHATGPT_PILOT_USER_IDS:'test-owner'});
+    await fetchChatGptPilot('https://chatgpt.com/cdn/assets/startup/123.a7053fbbf9.js?email=synthetic@example.test',{
+      headers:{accept:'application/javascript',cookie:'private','authorization':'Bearer private','user-agent':'writer','x-forwarded-for':'192.0.2.1'},
+    });
+    assert.equal(seen[0].url,'https://chatgpt.com/cdn/assets/startup/123.a7053fbbf9.js');
+    assert.deepEqual(Object.fromEntries(new Headers(seen[0].init?.headers)),{accept:'application/javascript'});
+    assert.equal(seen[0].init?.credentials,'omit');
+    assert.equal(seen[0].init?.referrerPolicy,'no-referrer');
+    await fetchChatGptPilot('https://chatgpt.com/cdn/assets/async/7c7ffac3462a.css');
+    assert.equal(seen[1].url,'https://chatgpt.com/cdn/assets/async/7c7ffac3462a.css');
+    for (const [path,method] of [['/backend-api/me','GET'],['/api/auth/session','GET'],['/cdn/assets/startup/not-versioned.js','GET'],['/cdn/assets/startup/123.a7053fbbf9.js','POST']]) {
+      await fetchChatGptPilot('https://chatgpt.com'+path,{method});
+      assert.equal(seen.at(-1)?.url,'http://127.0.0.1:6139/request');
+    }
+  } finally {process.env=saved;globalThis.fetch=original;}
+});
