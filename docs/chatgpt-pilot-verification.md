@@ -250,3 +250,18 @@ only a synthetic text file containing UPLOAD_OK_20261222. Its result must be obt
 verified before claiming upload, attachment reading or Read Aloud completion. Dictation,
 downloads and full native acceptance also remain open. The branch remains draft/unmerged;
 Account 2 and live routing remain unchanged.
+
+
+The next durable voice trace confirmed peers remained `new`/`have-local-offer`, with
+relay-only configuration and no sent/received packets. ICE gathering did complete, but
+the native client did not apply a remote description. No unhandled page error was recorded.
+The fixture's temporary-profile cleanup encountered an ENOTEMPTY race; cleanup now retries
+boundedly. Additional test-only diagnostics capture requested response-header names/presence
+and bounded public JavaScript snippets for the realtime call, without printing header values.
+These diagnostics have not established a new application fix yet.
+
+The remote execution transport then intermittently failed with connection resets,
+`Timeout - no response from device` and `Result could not be stored (TypeError: fetch failed)`.
+The second upload run writes results to `/var/log/trst-chatgpt-native-upload-qa.log` on the
+server, but its final result was not recovered. No further rollout is justified by this
+unknown result. Tests use expiring synthetic access with the existing scheduled QA cleanup.

@@ -18,7 +18,7 @@ const chrome=spawn('/usr/bin/google-chrome-stable',[
   '--user-data-dir='+profile,'--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream',
   '--use-file-for-fake-audio-capture='+audio,'--autoplay-policy=no-user-gesture-required','about:blank',
 ],{stdio:'ignore'});
-let socket;let next=0;const pending=new Map(), network=new Map();const failed=[];let lastStats=[];
+let socket;let next=0;const pending=new Map(), network=new Map();const failed=[];let lastStats=[];const voiceErrors=[];
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn,label,ms=60000){const end=Date.now()+ms;while(Date.now()<end){const value=await fn();if(value)return value;await sleep(500);}throw Error('Timed out: '+label);}
 function call(method,params={}){const id=++next;return new Promise((resolve,reject)=>{
@@ -36,6 +36,10 @@ try {
  socket.addEventListener('message',event=>{
    const m=JSON.parse(String(event.data));
    if(m.id){const p=pending.get(m.id);if(!p)return;pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error('Test browser command failed: '+m.error.message)):p.resolve(m.result);return;}
+   if(m.method==='Runtime.consoleAPICalled'&&['error','warning'].includes(m.params.type)) {
+     for(const arg of m.params.args??[]) {const description=arg.className==='Error'?arg.description:arg.type==='string'?arg.value:'';
+       if(typeof description==='string'&&/voice|realtime|sdp/i.test(description))voiceErrors.push(description.replace(/https?:[^ \n]+/g,'[url]').slice(0,500));}
+   }
    if(m.method==='Network.responseReceived'){
      const r=m.params.response;const u=new URL(r.url);
      if(u.origin==='https://chatgpt-pilot.topratedseotools.com'){
@@ -47,8 +51,9 @@ try {
  });
  await call('Page.enable');await call('Runtime.enable');await call('Network.enable');
  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(() => {
-   const Native=window.RTCPeerConnection;window.__trstQaPeers=[];window.__trstQaStates=[];window.__trstQaErrors=[];window.addEventListener('error',e=>window.__trstQaErrors.push(String(e.message).replace(/https?:[^ ]+/g,'[url]').slice(0,160)));window.addEventListener('unhandledrejection',e=>window.__trstQaErrors.push(String(e.reason?.message||e.reason).replace(/https?:[^ ]+/g,'[url]').slice(0,160)));
-   window.RTCPeerConnection=class extends Native {constructor(...args){super(...args);window.__trstQaPeers.push(this);this.addEventListener('connectionstatechange',()=>window.__trstQaStates.push({connection:this.connectionState,ice:this.iceConnectionState,gathering:this.iceGatheringState}));}};
+   const Native=window.RTCPeerConnection;window.__trstQaPeers=[];window.__trstQaStates=[];window.__trstQaErrors=[];window.__trstQaHeaders=[];
+   const originalFetch=window.fetch.bind(window);window.fetch=async(...args)=>{const response=await originalFetch(...args);if(response.url.includes('/realtime/wm')){const headers=response.headers, get=headers.get.bind(headers);headers.get=function(name){const value=get(name);window.__trstQaHeaders.push({name,present:value!==null});return value;};}return response;};window.addEventListener('error',e=>window.__trstQaErrors.push(String(e.message).replace(/https?:[^ ]+/g,'[url]').slice(0,160)));window.addEventListener('unhandledrejection',e=>window.__trstQaErrors.push(String(e.reason?.message||e.reason).replace(/https?:[^ ]+/g,'[url]').slice(0,160)));
+   window.RTCPeerConnection=class extends Native {constructor(...args){super(...args);window.__trstQaPeers.push(this);this.addEventListener('connectionstatechange',()=>window.__trstQaStates.push({connection:this.connectionState,ice:this.iceConnectionState,gathering:this.iceGatheringState}));}async setRemoteDescription(description){try{return await super.setRemoteDescription(description);}catch(error){window.__trstQaErrors.push('setRemoteDescription: '+String(error.message).slice(0,200));throw error;}}};
  })();`});
  await call('Page.navigate',{url:launch.launchUrl});
  await until(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.getAttribute('aria-label')==='Start Voice'&&!b.disabled)"),'native voice control',90000);
@@ -69,12 +74,18 @@ try {
  },'real native relay audio',60000);
  console.log(JSON.stringify({nativeProviderVoice:'passed',syntheticMicrophone:true,stats,voiceRoutes:[...network.values()].filter(r=>/voice|realtime|transcrib|synthes/.test(r.path))}));
 } catch(error){
- console.log(JSON.stringify({nativeProviderVoice:'failed',reason:String(error.message),lastStats,browserDiagnostics:socket?.readyState===WebSocket.OPEN?await evaluate("({states:window.__trstQaStates,errors:window.__trstQaErrors,alerts:[...document.querySelectorAll('[role=alert],[role=dialog]')].map(e=>e.innerText.slice(0,250))})").catch(()=>null):null,failedRoutes:failed.slice(-20),voiceRoutes:[...network.values()].filter(r=>/voice|realtime|transcrib|synthes/.test(r.path)),peerStates:socket?.readyState===WebSocket.OPEN?await evaluate("window.__trstQaPeers.map(p=>({connection:p.connectionState,ice:p.iceConnectionState,gathering:p.iceGatheringState,signaling:p.signalingState,policy:p.getConfiguration().iceTransportPolicy}))").catch(()=>[]):[],controls:socket?.readyState===WebSocket.OPEN?await evaluate("[...document.querySelectorAll('button')].filter(b=>b.offsetParent!==null).map(b=>b.getAttribute('aria-label')||b.innerText).filter(Boolean).slice(-24)").catch(()=>[]):[]}));
+ const nativeCode=[];
+ for(const [requestId,item] of network){if(/javascript/.test(item.mime)&&item.status===200){
+  const body=await call('Network.getResponseBody',{requestId}).catch(()=>null);if(!body||body.base64Encoded)continue;
+  const at=body.body.indexOf('/realtime/wm');if(at>=0)nativeCode.push({path:item.path,snippet:body.body.slice(Math.max(0,at-1800),at+3000)});
+ }}
+ console.log(JSON.stringify({nativeCode,voiceErrors}));
+ console.log(JSON.stringify({nativeProviderVoice:'failed',reason:String(error.message),lastStats,browserDiagnostics:socket?.readyState===WebSocket.OPEN?await evaluate("({states:window.__trstQaStates,headers:window.__trstQaHeaders,errors:window.__trstQaErrors,alerts:[...document.querySelectorAll('[role=alert],[role=dialog]')].map(e=>e.innerText.slice(0,250))})").catch(()=>null):null,failedRoutes:failed.slice(-20),voiceRoutes:[...network.values()].filter(r=>/voice|realtime|transcrib|synthes/.test(r.path)),peerStates:socket?.readyState===WebSocket.OPEN?await evaluate("window.__trstQaPeers.map(p=>({connection:p.connectionState,ice:p.iceConnectionState,gathering:p.iceGatheringState,signaling:p.signalingState,policy:p.getConfiguration().iceTransportPolicy}))").catch(()=>[]):[],controls:socket?.readyState===WebSocket.OPEN?await evaluate("[...document.querySelectorAll('button')].filter(b=>b.offsetParent!==null).map(b=>b.getAttribute('aria-label')||b.innerText).filter(Boolean).slice(-24)").catch(()=>[]):[]}));
  process.exitCode=1;
 } finally {
  if(socket?.readyState===WebSocket.OPEN)await call('Browser.close').catch(()=>{});
  socket?.close();chrome.kill('SIGTERM');
  await Promise.race([new Promise(resolve=>chrome.once('exit',resolve)),sleep(5000)]);
  if(chrome.exitCode===null)chrome.kill('SIGKILL');
- await rm(profile,{recursive:true,force:true});
+ await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:300});
 }

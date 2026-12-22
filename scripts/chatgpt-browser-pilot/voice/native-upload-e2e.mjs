@@ -71,12 +71,12 @@ try {
  await until(()=>[...network.values()].some(r=>r.status===200&&/^audio\//.test(r.mime)&&r.bytes>0),'read-aloud audio response',60000);
  console.log(JSON.stringify({nativeReadAloudTransport:'passed',audioRoutes:[...network.values()].filter(r=>/^audio\//.test(r.mime))}));
 } catch(error){
- console.log(JSON.stringify({nativeUploadAndReadAloud:'failed',reason:String(error.message),failedRoutes:failed.slice(-20),voiceRoutes:[...network.values()].filter(r=>/voice|realtime|transcrib|synthes/.test(r.path)),controls:socket?.readyState===WebSocket.OPEN?await evaluate("[...document.querySelectorAll('button')].filter(b=>b.offsetParent!==null).map(b=>b.getAttribute('aria-label')||b.innerText).filter(Boolean).slice(-24)").catch(()=>[]):[]}));
+ console.log(JSON.stringify({nativeUploadAndReadAloud:'failed',reason:String(error.message),composerFields:socket?.readyState===WebSocket.OPEN?await evaluate("[...document.querySelectorAll('textarea,[contenteditable]')].map(e=>({tag:e.tagName,id:e.id,role:e.getAttribute('role'),editable:e.getAttribute('contenteditable'),label:e.getAttribute('aria-label'),placeholder:e.getAttribute('placeholder')}))").catch(()=>[]):[],failedRoutes:failed.slice(-20),voiceRoutes:[...network.values()].filter(r=>/voice|realtime|transcrib|synthes/.test(r.path)),controls:socket?.readyState===WebSocket.OPEN?await evaluate("[...document.querySelectorAll('button')].filter(b=>b.offsetParent!==null).map(b=>b.getAttribute('aria-label')||b.innerText).filter(Boolean).slice(-24)").catch(()=>[]):[]}));
  process.exitCode=1;
 } finally {
  if(socket?.readyState===WebSocket.OPEN)await call('Browser.close').catch(()=>{});
  socket?.close();chrome.kill('SIGTERM');
  await Promise.race([new Promise(resolve=>chrome.once('exit',resolve)),sleep(5000)]);
  if(chrome.exitCode===null)chrome.kill('SIGKILL');
- await rm(profile,{recursive:true,force:true});
+ await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:300});
 }
