@@ -77,3 +77,36 @@ were not copied. An authorised owner must complete normal Account 1 sign-in in t
 before chat, attachments and native voice acceptance can run. Public pilot DNS/TLS, dedicated
 QA identity admission and production TURN deployment also remain unfinished. The temporary
 TURN fixture result above does not establish real provider voice acceptance.
+
+
+## Additional staging and acceptance — 22 December 2026
+
+The authoritative nameservers are lunar.dns-parking.com and solar.dns-parking.com. The connected
+Cloudflare account has no domain zone. Hostinger hPanel was checked in the connected browser
+and requires owner sign-in. No existing DNS records or nameservers were changed.
+
+The dedicated pilot HTTP/ACME vhost passed the real Nginx configuration test. The stage installer
+verified unchanged hashes of both protected production vhosts. Its TURN unit/configuration and
+private Ubuntu package are installed, but no public TURN listener or firewall rule is activated.
+A separate certificate, HTTPS route and renewal hook are implemented for DNS-gated activation;
+certificate issuance and public HTTPS acceptance have not happened.
+
+The real coturn binary passed an authenticated two-way loopback packet test with 16 messages
+received and zero lost packets. The first test assertion incorrectly expected eight messages;
+the tool defaults to four client sessions, so four packets per session produce sixteen. The
+assertion was corrected to require sixteen sent and sixteen received, then the fixture passed
+with exit 0. All temporary listeners were stopped and test files were removed automatically.
+
+A synthetic QA identity, explicitly assigned only to Account 1, passed the following checks
+against the actual backend and source handlers: successful one-use launch exchange (302),
+replay rejected (403), authenticated native bootstrap (200), anonymous voice configuration
+rejected (403), cross-site voice rejected (403), and Account 2/unlisted-writer access rejected.
+The authenticated voice endpoint currently returns 503 and fails closed because public TURN
+has not been activated. No provider request was needed for this authorization test. The QA
+grant expires in one hour and the retained fixture has automatic cleanup after seventy minutes.
+No existing writer assignment or production provider login was changed.
+
+Full native provider acceptance is still pending normal Account 1 owner sign-in. Hostinger
+owner sign-in is independently required for the two DNS records and subsequent HTTPS/TURN
+activation. The repository contains a staged operational path, not evidence that these owner
+steps or a real ChatGPT voice call succeeded.

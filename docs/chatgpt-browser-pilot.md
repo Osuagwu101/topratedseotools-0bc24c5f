@@ -1,7 +1,7 @@
 # Isolated ChatGPT browser pilot
 
 Source base: 499c564dc7c272fd9a42e5f2801953343622fbfc.
-The experimental branch has not been deployed. Production defaults remain off.
+The experimental branch runs only in a separate private pilot process. Production defaults remain off.
 
 ## Claude administrator login
 
@@ -74,3 +74,31 @@ setConfiguration calls, with short-lived credentials issued to authenticated Acc
 users only. The voice README describes configuration, credential lifetime and acceptance.
 The existing HTTP transport preserves native uploaded audio and returned speech bytes.
 A real ChatGPT call and successful media-relay acceptance remain pending.
+
+
+## Edge and test access operations
+
+The isolated installer is `scripts/chatgpt-browser-pilot/provision-edge.py`. Its default mode
+stages only an ACME HTTP route for the two pilot hostnames, a root-managed TURN configuration
+and a separate stopped TURN unit. It does not open voice ports or change either production
+vhost. The official Ubuntu coturn package and required libraries are extracted privately under
+`/opt/trst-chatgpt-pilot/turn`; the system-wide coturn service is not installed or started.
+
+After both Hostinger A records point to 142.44.162.207, run the installer with `--activate`.
+It checks DNS, obtains a separate certificate through the existing Certbot account, checks
+both certificate hostnames, installs the TURN certificate renewal hook, starts only the pilot
+TURN service, admits its bounded listener/allocation ports, and restarts only the pilot app.
+The public voice service is not active until that command succeeds. Do not substitute the
+production certificate, disable certificate verification or change domain nameservers.
+
+`qa-access.ts` provisions only a disposable QA identity with an expiring one-hour grant and
+an explicit Account 1 assignment. Its real database/session checks exercise ticket exchange,
+replay rejection and authenticated bootstrap generation. `--keep` preserves that QA identity
+for signed-in acceptance; `--cleanup` verifies its fixture metadata before revoking/removing
+it. The private record and configuration never print user identifiers, tickets or credentials.
+The initial retained fixture has a separate automatic cleanup timer, in addition to grant expiry.
+Compile with esbuild using the repository tsconfig and external packages, and run with the
+root-only pilot EnvironmentFile. Restart only the pilot app after changing its allowlist.
+
+The coturn smoke fixture tests the actual coturn binary with temporary authentication and
+loopback-only listeners. It does not test provider voice or public network reachability.
