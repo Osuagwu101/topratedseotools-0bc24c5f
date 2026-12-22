@@ -110,7 +110,7 @@ def main():
     example=(ROOT/'scripts/chatgpt-browser-pilot/voice/turnserver.conf.example').read_text()
     config=example.replace('REPLACE_WITH_THE_PRIVATE_PILOT_TURN_SECRET',secret)
     config=config.replace('/etc/letsencrypt/live/voice-pilot.topratedseotools.com','/etc/trst-chatgpt-pilot/tls')
-    config += f'\ndenied-peer-ip={IP}\nlistening-ip={IP}\nrelay-ip={IP}\nno-dtls\nno-tcp-relay\nno-software-attribute\nstale-nonce=600\nrelay-threads=1\n'
+    config += f'\nuserdb=/var/lib/trst-chatgpt-pilot-turn/turndb\ndenied-peer-ip={IP}\nlistening-ip={IP}\nrelay-ip={IP}\nno-dtls\nno-tcp-relay\nno-software-attribute\nstale-nonce=600\nrelay-threads=1\n'
     install(PRIVATE/'turnserver.conf',config, '640','trst-chatgpt-pilot')
     unit=f'''[Unit]
 Description=TopRated isolated ChatGPT pilot TURN
@@ -131,6 +131,8 @@ TasksMax=32
 NoNewPrivileges=true
 ProtectHome=true
 ProtectSystem=strict
+StateDirectory=trst-chatgpt-pilot-turn
+StateDirectoryMode=0700
 PrivateTmp=true
 RestrictSUIDSGID=true
 UMask=0077

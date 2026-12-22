@@ -110,3 +110,33 @@ Full native provider acceptance is still pending normal Account 1 owner sign-in.
 owner sign-in is independently required for the two DNS records and subsequent HTTPS/TURN
 activation. The repository contains a staged operational path, not evidence that these owner
 steps or a real ChatGPT voice call succeeded.
+
+
+## Public edge activation — 22 December 2026
+
+After the owner signed in to Hostinger, two A records were added, each with TTL 300:
+chatgpt-pilot.topratedseotools.com and voice-pilot.topratedseotools.com point to 142.44.162.207.
+Existing records, including live chatgpt, and nameservers were unchanged. The authoritative
+nameserver and server resolver both returned the new addresses before activation.
+
+The edge installer successfully issued the separate Let's Encrypt certificate, checked both
+hostnames, activated the pilot HTTPS vhost and TURN unit, installed the renewal hook, configured
+app TURN credentials privately, and opened only the intended TURN listener/allocation rules.
+Protected production Nginx hashes remained unchanged. Public unsigned pilot access returned
+401 and anonymous voice configuration returned 403; live ChatGPT retained its expected 401.
+
+Independent checks from the connected Windows computer passed certificate validation for
+HTTPS and TURN TLS port 5349, and a STUN binding exchange over UDP 3478 validated its transaction
+ID and success type. This verifies public reachability; it is not a real provider voice call.
+A startup SQLite warning was resolved with a dedicated systemd StateDirectory and coturn
+userdb path. Only the pilot TURN unit was restarted.
+
+Public HTTPS acceptance with the retained synthetic writer passed real one-time launch exchange,
+bootstrap loading, authenticated voice configuration (200, no-store), cross-site voice rejection
+(403), and ticket replay rejection (403). Backend /me returned 503 while the provider was signed
+out. The private browser verifier independently returned provider session HTTP 200 JSON, no
+provider challenge, and no authenticated session. Full native acceptance still correctly fails.
+
+The sole remaining owner dependency is normal Account 1 sign-in in its dedicated server browser.
+Signed-in replies, history, attachments, dictation, Read Aloud, Work Mode and actual native voice
+still require acceptance. No production account assignment or provider session was changed.

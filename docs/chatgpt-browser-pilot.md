@@ -102,3 +102,22 @@ root-only pilot EnvironmentFile. Restart only the pilot app after changing its a
 
 The coturn smoke fixture tests the actual coturn binary with temporary authentication and
 loopback-only listeners. It does not test provider voice or public network reachability.
+
+
+Public edge activation completed on 22 December 2026 after owner Hostinger sign-in. Both pilot
+A records, the separate certificate, HTTPS route, TURN service and public TURN ports are active.
+The `qa-access.ts --public-check` mode exercises actual public HTTPS launch/bootstrap/voice
+configuration without printing session cookies or TURN credentials. It exits unsuccessfully
+while the provider backend is unsigned; only real signed-in acceptance can establish readiness.
+
+
+## Approved one-time owner sign-in
+
+The owner explicitly approved a one-time private administrator sign-in window, as an exception
+to the no-streaming rule. Writers still receive the native HTTP/DOM interface. The separate
+`open-private-login.py` starts only pilot display-sharing and web units, each with a one-hour
+maximum lifetime and loopback listeners (5907/6097). It never starts or alters the Claude or
+production ChatGPT browsers. Use an SSH tunnel bound to Windows loopback only to open the
+normal provider page. No cookie export, JSON import or credential handling by the app is used.
+After owner sign-in, stop both temporary admin units and the local SSH tunnel; keep the provider
+browser profile and relay running for native acceptance. Do not route this admin screen to writers.

@@ -14,6 +14,34 @@ const keep=process.argv.includes('--keep');
 const origin='https://chatgpt-pilot.topratedseotools.com';
 assert.equal(process.cwd(),'/home/ubuntu/pilots/chatgpt-account1');
 assert.equal(process.env.CHATGPT_BROWSER_PILOT,'1');
+if(process.argv.includes('--public-check')) {
+  assert(existsSync(recordPath),'Provision an expiring QA identity first.');
+  const record=JSON.parse(readFileSync(recordPath,'utf8'));
+  assert.equal(record.purpose,'Isolated Account 1 ChatGPT pilot acceptance');
+  assert(Date.parse(record.expiresAt)>Date.now(),'The retained QA grant has expired.');
+  const launch=await createChatGPTProxyLaunch(record.userId);
+  const exchanged=await fetch(launch.launchUrl,{redirect:'manual',signal:AbortSignal.timeout(15000)});
+  assert.equal(exchanged.status,302,'Public HTTPS ticket exchange must succeed');
+  const cookie=exchanged.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ');
+  assert(cookie.includes('trst_cg_proxy='));
+  const get=(path:string,extra:Record<string,string>={})=>fetch(origin+path,{headers:{cookie,...extra},redirect:'manual',signal:AbortSignal.timeout(30000)});
+  const bootstrap=await get('/api/chatgpt-proxy-bootstrap');
+  assert.equal(bootstrap.status,200,'Public authenticated bootstrap must succeed');
+  assert((await bootstrap.text()).includes('iceTransportPolicy: "relay"'));
+  const voice=await get('/__trst/voice-config');
+  assert.equal(voice.status,200,'Public authenticated voice configuration must succeed');
+  assert.match(voice.headers.get('cache-control')??'',/no-store/);
+  const config=await voice.json();assert(config.expiresAt>Date.now()/1000);
+  assert(config.iceServers[0].credential && !config.iceServers[0].username.includes(record.userId));
+  assert.equal((await get('/__trst/voice-config',{'sec-fetch-site':'cross-site'})).status,403);
+  assert.equal((await fetch(launch.launchUrl,{redirect:'manual'})).status,403);
+  const upstream=await get('/backend-api/me');
+  const me=upstream.ok && (upstream.headers.get('content-type')??'').includes('application/json') ? await upstream.json() : null;
+  const providerSignedIn=upstream.ok && typeof me?.id==='string' && me.id.length>0;
+  if(!me)await upstream.body?.cancel();
+  console.log(JSON.stringify({publicHttps:'passed',ticketExchange:'passed',nativeBootstrap:'passed',voiceConfiguration:'passed',crossSiteVoice:'rejected',ticketReplay:'rejected',providerStatus:upstream.status,providerAuthenticated:providerSignedIn}));
+  process.exit(providerSignedIn?0:2);
+}
 if(process.argv.includes('--cleanup')) {
   if(!existsSync(recordPath)){ console.log('QA_ACCESS_ABSENT');process.exit(0); }
   const record=JSON.parse(readFileSync(recordPath,'utf8'));
