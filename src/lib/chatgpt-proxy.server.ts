@@ -1551,6 +1551,12 @@ export async function handleChatGPTProxyRequest(request: Request) {
     const value = upstream.headers.get(name);
     if (value) headers.set(name, value);
   }
+  // The realtime (voice) SDP answer carries the call's Location; the native client needs it to finish negotiation.
+  if (upstream.ok && target.pathname.startsWith("/realtime/")) {
+    const callLocation = upstream.headers.get("location");
+    const scoped = callLocation ? rewriteChatGPTLocation(callLocation, targetOrigin, proxyBase) : null;
+    if (scoped) headers.set("location", scoped);
+  }
 
   if (durable && savedHistory && savedConversationApiRead && contentType.includes('json')) {
     const text = await upstream.text();

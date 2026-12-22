@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startRelay, validateRelayRequest } from './relay.mjs';
+import { startRelay, validateRelayRequest, BrowserConnection } from './relay.mjs';
 
 test('only account one and provider origin enter the pilot, credentials are browser owned', () => {
   const base = { account:'account_1', path:'/backend-api/me', headers:{
@@ -72,4 +72,23 @@ test('native dictation uploads and speech audio responses preserve their binary 
     server.closeAllConnections();
     await new Promise(resolve=>server.close(resolve));
   }
+});
+
+test('a burst above the browser concurrency limit waits for a free slot instead of failing with 429', async () => {
+  const browser = new BrowserConnection();
+  for (let i = 0; i < 16; i++) browser.jobs.set('job' + i, {});
+  const res = { once() {}, headersSent: false };
+  const waiting = browser.waitForSlot(0, res, 2000);
+  let settled = false; waiting.then(() => { settled = true; });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(settled, false);
+  browser.jobs.delete('job0'); browser.wake();
+  assert.equal(await waiting, true);
+});
+
+test('a request that never gets a slot is refused after the wait limit', async () => {
+  const browser = new BrowserConnection();
+  for (let i = 0; i < 16; i++) browser.jobs.set('job' + i, {});
+  assert.equal(await browser.waitForSlot(0, { once() {} }, 50), false);
+  assert.equal(await browser.waitForSlot(65 * 1024 * 1024, { once() {} }, 50), false);
 });

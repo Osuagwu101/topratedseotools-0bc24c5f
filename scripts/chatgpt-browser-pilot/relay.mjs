@@ -91,13 +91,30 @@ export class BrowserConnection {
     let event;try{event=JSON.parse(message.params.payload);}catch{return;}
     const job=this.jobs.get(event.id);if(job)job.event(event);
   }
+  waiters=[];
+  hasCapacity(bodyBytes){return this.jobs.size<16 && this.activeBodyBytes+bodyBytes<=64*1024*1024;}
+  async waitForSlot(bodyBytes,res,maxWaitMs=Number(process.env.CHATGPT_PILOT_QUEUE_WAIT_MS||20000)) {
+    if(bodyBytes>64*1024*1024) return false;
+    if(this.hasCapacity(bodyBytes)) return true;
+    if(this.waiters.length>=128) return false;
+    return new Promise(resolve=>{
+      const entry={resolve:ok=>{clearTimeout(entry.timer);resolve(ok);},bodyBytes};
+      entry.timer=setTimeout(()=>{this.waiters=this.waiters.filter(w=>w!==entry);resolve(false);},maxWaitMs);
+      res.once('close',()=>{if(this.waiters.includes(entry)){this.waiters=this.waiters.filter(w=>w!==entry);entry.resolve(false);}});
+      this.waiters.push(entry);
+    });
+  }
+  wake(){
+    while(this.waiters.length && this.hasCapacity(this.waiters[0].bodyBytes)) this.waiters.shift().resolve(true);
+  }
   async relay(input,req,res) {
     await this.ready();
     const bodyBytes=input.bodyBase64?Buffer.byteLength(input.bodyBase64,'base64'):Buffer.byteLength(input.body??'');
-    if(this.jobs.size>=16 || this.activeBodyBytes+bodyBytes>64*1024*1024) {res.writeHead(429);res.end('Browser is busy. Try again shortly.');return;}
+    // The native client opens 20+ requests at cold start. Wait for a slot instead of failing them with 429.
+    if(!(await this.waitForSlot(bodyBytes,res))) {if(!res.headersSent){res.writeHead(429);res.end('Browser is busy. Try again shortly.');}return;}
     this.activeBodyBytes+=bodyBytes;
     const id=randomBytes(16).toString('hex');let bytes=0;
-    const finish=()=>{if(!this.jobs.has(id))return;clearTimeout(timer);this.jobs.delete(id);this.activeBodyBytes-=bodyBytes;};
+    const finish=()=>{if(!this.jobs.has(id))return;clearTimeout(timer);this.jobs.delete(id);this.activeBodyBytes-=bodyBytes;this.wake();};
     const fail=(login=false)=>{finish();if(!res.headersSent){if(login){res.writeHead(401,{'Content-Type':'text/plain','Cache-Control':'no-store','X-TRST-Browser-Login':'required'});res.end('ChatGPT pilot browser is logged out.');return;}res.writeHead(503,{'Content-Type':'text/plain','Cache-Control':'no-store'});}res.end('ChatGPT pilot browser request did not complete.');};
     const timer=setTimeout(()=>fail(),600000);
     // Events are handled strictly in order; the meta step may wait on the browser.
@@ -108,6 +125,7 @@ export class BrowserConnection {
         if(!Number.isInteger(event.status)||event.status<200||event.status>599)return fail();
         const headers={'Cache-Control':'no-store','X-TRST-Browser-Path':event.path};
         for(const [name,value] of Object.entries(event.headers??{})) if(['content-type','etag','last-modified','cf-mitigated','content-range','accept-ranges','x-served-file-size','content-disposition','connect-content-encoding','connect-accept-encoding','connect-protocol-version','grpc-status','grpc-message'].includes(name.toLowerCase())) headers[name]=value;
+        if(event.path?.startsWith('/realtime/')&&event.headers?.location)headers['location']=event.headers.location;
         // File downloads check the promised size; only exact when the body was not re-encoded.
         const length=String(event.headers?.['content-length']??'');
         if(/^\d{1,15}$/.test(length)&&!event.headers?.['content-encoding'])headers['Content-Length']=length;
