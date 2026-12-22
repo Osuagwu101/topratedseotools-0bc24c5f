@@ -121,3 +121,14 @@ production ChatGPT browsers. Use an SSH tunnel bound to Windows loopback only to
 normal provider page. No cookie export, JSON import or credential handling by the app is used.
 After owner sign-in, stop both temporary admin units and the local SSH tunnel; keep the provider
 browser profile and relay running for native acceptance. Do not route this admin screen to writers.
+
+
+## Pilot browser resource and profile isolation
+
+The browser unit uses a soft 768 MiB threshold, a hard 1024 MiB ceiling and up to 128 MiB
+swap. The previous 512 MiB hard limit caused repeated cgroup OOM kills during Google sign-in.
+Normal website Google OAuth remains available, while Chrome profile sync and extensions are
+disabled for this pilot browser using launch flags. Keep the browser sandbox enabled, retain
+its dedicated profile and never apply these changes to production browser units. Recheck
+restart counters and memory events during authenticated acceptance, rather than treating a
+successful service start as proof that sign-in remains stable.

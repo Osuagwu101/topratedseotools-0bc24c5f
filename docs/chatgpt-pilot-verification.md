@@ -140,3 +140,36 @@ provider challenge, and no authenticated session. Full native acceptance still c
 The sole remaining owner dependency is normal Account 1 sign-in in its dedicated server browser.
 Signed-in replies, history, attachments, dictation, Read Aloud, Work Mode and actual native voice
 still require acceptance. No production account assignment or provider session was changed.
+
+
+## Sign-in refresh-loop root cause — 22 December 2026
+
+The owner's report of repeated refreshes was traced to the pilot service resource limit.
+Systemd recorded repeated `oom-kill` failures and automatic restarts approximately every
+20–30 seconds. The browser restart counter reached 18. Kernel entries explicitly identify CONSTRAINT_MEMCG
+and the pilot browser cgroup. The installed MemoryMax was 512 MiB,
+which was insufficient during the normal Google sign-in flow. The relay contains no page
+reload/navigation loop; this failure was the provider browser process being killed locally.
+
+The pilot browser now has MemoryHigh 768 MiB, MemoryMax 1024 MiB and MemorySwapMax 128 MiB.
+The limits were first applied live to stop the crash loop, then persisted in the pilot unit
+and source installer. Extensions appeared in the pilot profile during Google sign-in; the
+pilot launch now disables Chrome sync and extensions, preserving the browser sandbox and
+normal Google website OAuth. Existing provider profile data was retained. No cookie export,
+JSON import or production account changes were made. One controlled pilot browser restart
+applied the launch flags, followed by starting its private relay.
+
+The installer regression and relay authorization/binary-audio tests passed. Runtime monitoring
+must distinguish this local process stability check from signed-in provider acceptance.
+
+
+After the controlled restart, a seven-sample, 90-second runtime observation passed: the same
+browser process remained active, automatic restart count stayed zero, and no new OOM kills
+were recorded. Memory declined from 414.6 MiB to 409.2 MiB. The monitor verified both isolation
+launch flags on the actual browser command line. Both temporary owner sign-in services were
+still active. Public live ChatGPT retained its expected unsigned 401 response.
+
+The independent provider verifier still reported normal owner sign-in required (session
+endpoint 200 JSON, no provider challenge, no authenticated token; verifier exit 2). The refresh
+process failure is fixed, but successful owner reauthentication and authenticated native/voice
+acceptance remain outstanding.

@@ -168,11 +168,12 @@ def main():
     Environment=HOME={PROFILE}
     Environment=DISPLAY=:97
     Environment=XAUTHORITY={xauth}
-    ExecStart=/usr/bin/google-chrome-stable --remote-debugging-port=9239 --remote-debugging-address=127.0.0.1 --user-data-dir={PROFILE}/profile --no-first-run --no-default-browser-check --disable-dev-shm-usage --window-size=1280,900 https://chatgpt.com/
+    ExecStart=/usr/bin/google-chrome-stable --remote-debugging-port=9239 --remote-debugging-address=127.0.0.1 --user-data-dir={PROFILE}/profile --no-first-run --no-default-browser-check --disable-sync --disable-extensions --disable-dev-shm-usage --window-size=1280,900 https://chatgpt.com/
     Restart=on-failure
     RestartSec=5
-    MemoryMax=512M
-    MemorySwapMax=0
+    MemoryHigh=768M
+    MemoryMax=1024M
+    MemorySwapMax=128M
     CPUQuota=40%
     TasksMax=256
     UMask=0077
