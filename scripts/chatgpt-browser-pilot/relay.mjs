@@ -131,7 +131,7 @@ export class BrowserConnection {
       const send=(event)=>${BINDING}(JSON.stringify({id,...event}));
       const controller=new AbortController();trstRelayControllers.set(id,controller);
       try {
-        if(input.url.includes('/backend-api/') && !input.headers.authorization){
+        if((new URL(input.url).pathname.startsWith('/backend-api/') || new URL(input.url).pathname==='/realtime/wm') && !input.headers.authorization){
           const session=await fetch('/api/auth/session',{credentials:'include',cache:'no-store',redirect:'error'});
           const payload=await session.json();
           if(!session.ok || !payload.accessToken || payload.error)throw Error('session');
