@@ -58,8 +58,8 @@ try {
  const submit=await evaluate("[...document.querySelectorAll('button')].filter(b=>b.offsetParent!==null).map(b=>b.getAttribute('aria-label')).find(s=>/^(Submit|Submit recording|Stop recording|Stop dictation)$/.test(s||''))");
  assert(submit,'Native recording submission control must be observed');
  await evaluate("[...document.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==="+JSON.stringify(submit)+").click();true");
- await until(()=>evaluate("!!document.querySelector('#prompt-textarea')?.innerText.trim()"),'native dictation text',60000);
- const result=await evaluate("({chars:document.querySelector('#prompt-textarea').innerText.trim().length,syntheticSpeechRecognized:/synthetic|pilot|test|hello/i.test(document.querySelector('#prompt-textarea').innerText)})");
+ await until(()=>evaluate("!!([...document.querySelectorAll('textarea,[role=textbox],[contenteditable=true]')].find(e=>e.offsetParent!==null&&!e.disabled))?.innerText.trim()"),'native dictation text',60000);
+ const result=await evaluate("({chars:([...document.querySelectorAll('textarea,[role=textbox],[contenteditable=true]')].find(e=>e.offsetParent!==null&&!e.disabled)).innerText.trim().length,syntheticSpeechRecognized:/synthetic|pilot|test|hello/i.test(([...document.querySelectorAll('textarea,[role=textbox],[contenteditable=true]')].find(e=>e.offsetParent!==null&&!e.disabled)).innerText)})");
  assert(result.syntheticSpeechRecognized,'Dictation must transcribe the synthetic speech');
  console.log(JSON.stringify({nativeDictation:'passed',...result,dictationRoutes:[...network.values()].filter(r=>/transcrib|audio|dictat/.test(r.path))}));
 } catch(error){

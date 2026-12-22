@@ -265,3 +265,24 @@ The remote execution transport then intermittently failed with connection resets
 The second upload run writes results to `/var/log/trst-chatgpt-native-upload-qa.log` on the
 server, but its final result was not recovered. No further rollout is justified by this
 unknown result. Tests use expiring synthetic access with the existing scheduled QA cleanup.
+
+
+## Resumed acceptance investigation — 22 December 2026
+
+Recovered the durable upload run: its readiness check timed out looking for a particular
+editable element ID, while the native interface and upload controls were visible. The
+fixture now finds a visible semantic textbox, textarea or editable composer instead of
+requiring that old ID. Dictation uses the same selection. Syntax checks pass; these
+fixture changes are not a claim that attachment or dictation acceptance passed.
+
+The run also reported local 429 responses for several background API requests. Owner-specific
+suggestions appeared in the synthetic writer page. Their response source and privacy
+filtering require investigation before admitting any real pilot writers. Do not publish
+the private suggestion text. The existing allowlist continues to restrict the test.
+
+A further voice diagnostics run was started with output saved on the server. Retrieval
+failed repeatedly, including an SCP port 22 timeout and an SSH server-not-responding
+timeout. A separate executor has no SSH credential and cannot reach the server; the
+connected browser also timed out. No new application deployment or broader rollout was
+performed during this resumed investigation. Server access must be restored to recover
+the latest result, fix the remaining defects and complete actual native acceptance.

@@ -51,7 +51,7 @@ try {
    window.RTCPeerConnection=class extends Native {constructor(...args){super(...args);window.__trstQaPeers.push(this);}};
  })();`});
  await call('Page.navigate',{url:launch.launchUrl});
- await until(()=>evaluate("!!document.querySelector('#prompt-textarea[contenteditable=true]')"),'native composer',90000);
+ await until(()=>evaluate("!!([...document.querySelectorAll('textarea,[role=textbox],[contenteditable=true]')].find(e=>e.offsetParent!==null&&!e.disabled))"),'native composer',90000);
  console.log(JSON.stringify({stage:'native-composer-ready'}));
  await evaluate("[...document.querySelectorAll('button')].find(b=>/Add files and more/.test(b.getAttribute('aria-label')||'')).click();true");
  await until(()=>evaluate("[...document.querySelectorAll('[role=menuitem],button')].some(b=>/Add photos & files/.test(b.innerText))"),'native upload menu');
@@ -61,7 +61,7 @@ try {
  assert(input.nodeId,'Native upload file input must exist');
  await call('DOM.setFileInputFiles',{nodeId:input.nodeId,files:['/home/ubuntu/pilots/chatgpt-pilot-qa.txt']});
  await until(()=>evaluate("document.body.innerText.includes('chatgpt-pilot-qa.txt')"),'native file attachment');
- await evaluate("document.querySelector('#prompt-textarea').focus();true");
+ await evaluate("([...document.querySelectorAll('textarea,[role=textbox],[contenteditable=true]')].find(e=>e.offsetParent!==null&&!e.disabled)).focus();true");
  await call('Input.insertText',{text:'Read the attached synthetic file. Reply with exactly its verification marker, and no other text.'});
  await until(()=>evaluate("[...document.querySelectorAll('button')].some(b=>/^Send/.test(b.getAttribute('aria-label')||'')&&!b.disabled)"),'send enabled');
  await evaluate("[...document.querySelectorAll('button')].find(b=>/^Send/.test(b.getAttribute('aria-label')||'')&&!b.disabled).click();true");
