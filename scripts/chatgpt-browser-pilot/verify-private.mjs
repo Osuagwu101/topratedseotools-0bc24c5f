@@ -70,3 +70,5 @@ result.nativeAcceptance = authenticated ? "ready-for-signed-in-tests"
   : sessionResponse.ok && json ? "normal-provider-sign-in-required"
   : "provider-session-check-unavailable";
 console.log(JSON.stringify(result));
+// An unsigned provider browser is an incomplete acceptance check, even when transport works.
+process.exitCode = authenticated ? 0 : 2;

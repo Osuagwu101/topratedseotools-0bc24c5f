@@ -39,3 +39,41 @@ login was changed. The code remains on an unmerged experimental branch.
 
 These results establish the synthetic media path. Native ChatGPT login, signaling, dictation,
 Read Aloud, Work Mode and a real voice conversation remain to be accepted on the pilot account.
+
+
+## Private deployment check — 22 December 2026
+
+The original block was not a completed pilot failing acceptance: no isolated application,
+relay or persistent provider profile had been provisioned. The installer initially selected
+an auxiliary Nginx route instead of the active ChatGPT root runtime. Root-route discovery
+and PM2 port matching are corrected and covered by two passing regression cases.
+
+The constrained on-server build was terminated before completion. A successful local build
+was transferred separately, verified with SHA-256, extracted to a staging directory, then
+moved into the isolated checkout. Its archive SHA-256 was
+`b7117a01ebc69b07956eac361739f885d66f33192e88746959f33e9c36758992`.
+No production build or route was replaced.
+
+Private display, persistent browser, relay and app services are now active, each with zero
+restarts at verification. They bind only the dedicated loopback ports. Both protected Nginx
+configuration hashes stayed unchanged. The public live ChatGPT endpoint retained its
+expected unsigned HTTP 401 response.
+
+| Actual private check | Result |
+| --- | --- |
+| Unsigned application request | 401 |
+| Relay request without its private key | 401 |
+| Account 2 request to the pilot | 400 |
+| Cookie-import endpoint | 404 |
+| Native ChatGPT page in the dedicated browser | Present |
+| Provider session request through the real browser relay | 200 JSON |
+| Provider verification challenge on that response | Absent |
+| Authenticated provider session | Absent: normal owner sign-in required |
+
+The verifier now exits 2 for unsigned provider state, and only exits 0 when the provider
+session is authenticated. Neither a working relay nor a 200 empty session is full native
+acceptance. The dedicated pilot profile is intentionally fresh; production Account 2 sessions
+were not copied. An authorised owner must complete normal Account 1 sign-in in that profile
+before chat, attachments and native voice acceptance can run. Public pilot DNS/TLS, dedicated
+QA identity admission and production TURN deployment also remain unfinished. The temporary
+TURN fixture result above does not establish real provider voice acceptance.
