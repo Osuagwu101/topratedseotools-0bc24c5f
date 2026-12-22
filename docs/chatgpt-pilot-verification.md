@@ -208,8 +208,45 @@ headers, cookies or request bodies, and was removed after diagnosis. A new pilot
 fetches only hashed public JS/CSS server-side with cookies/credentials omitted, query removed and
 only basic asset headers retained. Provider APIs and non-versioned/mutating asset paths still use
 the private browser. Regression tests cover those boundaries; TypeScript and a full build passed.
-Deployment and cold-start acceptance of that asset change are pending verified transfer.
+The verified asset build (SHA-256 b1d64f94b3c86871b61afae0c9cce0d1d68e8254399d2fc90f0608fbbf2a90c5) was installed only in the pilot. Public authenticated checks passed after installation. The subsequent real native voice run loaded without local relay-capacity 429 responses; complete cold-start performance acceptance remains open.
 
 A real-native-voice fixture is prepared to use a disposable browser, a synthetic WAV microphone,
 relay-only ICE statistics and actual provider media. It never reuses the provider profile and
 must not be described as passed before its actual run succeeds.
+
+
+## Native voice execution and corrective deployment — 22 December 2026
+
+The disposable native browser used only a generated WAV microphone and synthetic test access.
+The first real provider run exposed an authenticated pilot asset request returning 401 and
+`/realtime/wm` returning 503. The asset fetch retained the native client's credentials:omit
+setting after being mapped to the private app endpoint. The relay also only added the
+browser-owned provider bearer to backend-api requests, omitting the native realtime route.
+
+The pilot bootstrap now sets same-origin credentials for mapped same-origin fetches. The
+production flag-off path retains its existing fetch credential semantics. The relay now
+obtains its own official browser session token for exactly `/realtime/wm` as well as
+backend-api routes; it still discards writer cookies/bearers and never accepts imported
+provider credentials. No verification tokens or protections were altered.
+
+TypeScript, production build, strict browser containment/credential checks, relay tests,
+pilot transport tests, installer tests, privacy policy checks and 46 history isolation
+checks passed. The changed server bundle and relay were transferred with verified archive
+SHA-256 3b82366d839c182ece1e626546e4a4162ca35a5f34fc7cdf2c75cc3c08a74636.
+Only the pilot app and relay restarted. Both protected production vhost hashes remained
+unchanged. Public acceptance again returned authenticated backend HTTP 200, one registered
+synthetic device, rejected replay/cross-site requests and valid voice configuration.
+
+A subsequent actual native voice run loaded the VAD model (200), JavaScript runtime (200)
+and 12 MB WASM runtime (200), and the provider accepted realtime negotiation with 201 SDP.
+No required voice HTTP route failed in this run. However, it did not meet the assertion
+requiring connected relay ICE plus packets in both directions and positive inbound audio
+energy within the test window. **Real two-way voice is not verified.** The fixture now
+collects connection states and bounded error descriptions to diagnose that remaining
+media-stage failure without recording audio, headers, query strings or request bodies.
+
+A separate disposable native upload/read-aloud fixture was prepared and started, using
+only a synthetic text file containing UPLOAD_OK_20261222. Its result must be obtained and
+verified before claiming upload, attachment reading or Read Aloud completion. Dictation,
+downloads and full native acceptance also remain open. The branch remains draft/unmerged;
+Account 2 and live routing remain unchanged.

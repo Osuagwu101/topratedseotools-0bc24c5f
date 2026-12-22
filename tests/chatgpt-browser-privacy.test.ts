@@ -44,6 +44,11 @@ try {
   assert(prevented);
   assert.equal(browser.navigator.sendBeacon("https://chatgpt.com/ces/v1/telemetry/intake", "private"), true);
   assert.equal(calls.at(-1)!.url, "/ces/v1/telemetry/intake", "First-party beacon goes through the authenticated server telemetry filter");
+  process.env.CHATGPT_BROWSER_PILOT = "0";
+  browser.fetch = async (url: string, init?: RequestInit) => { calls.push({ kind: "fetch", url, credentials: init?.credentials }); return new Response("{}"); };
+  vm.runInContext(await chatgptProxyBootstrapResponse("").text(), browser);
+  await browser.fetch("https://persistent.oaistatic.com/voice/model.onnx", { credentials: "omit" });
+  assert.equal(calls.at(-1)!.credentials, "omit", "Production fetch credential semantics stay unchanged");
 } finally {
   if (previousPilot === undefined) delete process.env.CHATGPT_BROWSER_PILOT;
   else process.env.CHATGPT_BROWSER_PILOT = previousPilot;

@@ -18,7 +18,7 @@ const chrome=spawn('/usr/bin/google-chrome-stable',[
   '--user-data-dir='+profile,'--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream',
   '--use-file-for-fake-audio-capture='+audio,'--autoplay-policy=no-user-gesture-required','about:blank',
 ],{stdio:'ignore'});
-let socket;let next=0;const pending=new Map(), network=new Map();const failed=[];
+let socket;let next=0;const pending=new Map(), network=new Map();const failed=[];let lastStats=[];
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn,label,ms=60000){const end=Date.now()+ms;while(Date.now()<end){const value=await fn();if(value)return value;await sleep(500);}throw Error('Timed out: '+label);}
 function call(method,params={}){const id=++next;return new Promise((resolve,reject)=>{
@@ -47,8 +47,8 @@ try {
  });
  await call('Page.enable');await call('Runtime.enable');await call('Network.enable');
  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(() => {
-   const Native=window.RTCPeerConnection;window.__trstQaPeers=[];
-   window.RTCPeerConnection=class extends Native {constructor(...args){super(...args);window.__trstQaPeers.push(this);}};
+   const Native=window.RTCPeerConnection;window.__trstQaPeers=[];window.__trstQaStates=[];window.__trstQaErrors=[];window.addEventListener('error',e=>window.__trstQaErrors.push(String(e.message).replace(/https?:[^ ]+/g,'[url]').slice(0,160)));window.addEventListener('unhandledrejection',e=>window.__trstQaErrors.push(String(e.reason?.message||e.reason).replace(/https?:[^ ]+/g,'[url]').slice(0,160)));
+   window.RTCPeerConnection=class extends Native {constructor(...args){super(...args);window.__trstQaPeers.push(this);this.addEventListener('connectionstatechange',()=>window.__trstQaStates.push({connection:this.connectionState,ice:this.iceConnectionState,gathering:this.iceGatheringState}));}};
  })();`});
  await call('Page.navigate',{url:launch.launchUrl});
  await until(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.getAttribute('aria-label')==='Start Voice'&&!b.disabled)"),'native voice control',90000);
@@ -63,12 +63,13 @@ try {
        if(s.type==='inbound-rtp'&&s.kind==='audio'){received+=s.packetsReceived||0;energy+=s.totalAudioEnergy||0;}
        if(s.type==='outbound-rtp'&&s.kind==='audio')sent+=s.packetsSent||0;});
      result.push({connection:pc.connectionState,candidate,received,sent,energy});}return result;})()`);
+   lastStats=data;
    if(data.some(s=>s.connection==='connected' && s.candidate==='relay' && s.received>0 && s.sent>0 && s.energy>0))return data;
    return false;
  },'real native relay audio',60000);
  console.log(JSON.stringify({nativeProviderVoice:'passed',syntheticMicrophone:true,stats,voiceRoutes:[...network.values()].filter(r=>/voice|realtime|transcrib|synthes/.test(r.path))}));
 } catch(error){
- console.log(JSON.stringify({nativeProviderVoice:'failed',reason:String(error.message),failedRoutes:failed.slice(-20),voiceRoutes:[...network.values()].filter(r=>/voice|realtime|transcrib|synthes/.test(r.path)),controls:socket?.readyState===WebSocket.OPEN?await evaluate("[...document.querySelectorAll('button')].filter(b=>b.offsetParent!==null).map(b=>b.getAttribute('aria-label')||b.innerText).filter(Boolean).slice(-24)").catch(()=>[]):[]}));
+ console.log(JSON.stringify({nativeProviderVoice:'failed',reason:String(error.message),lastStats,browserDiagnostics:socket?.readyState===WebSocket.OPEN?await evaluate("({states:window.__trstQaStates,errors:window.__trstQaErrors,alerts:[...document.querySelectorAll('[role=alert],[role=dialog]')].map(e=>e.innerText.slice(0,250))})").catch(()=>null):null,failedRoutes:failed.slice(-20),voiceRoutes:[...network.values()].filter(r=>/voice|realtime|transcrib|synthes/.test(r.path)),peerStates:socket?.readyState===WebSocket.OPEN?await evaluate("window.__trstQaPeers.map(p=>({connection:p.connectionState,ice:p.iceConnectionState,gathering:p.iceGatheringState,signaling:p.signalingState,policy:p.getConfiguration().iceTransportPolicy}))").catch(()=>[]):[],controls:socket?.readyState===WebSocket.OPEN?await evaluate("[...document.querySelectorAll('button')].filter(b=>b.offsetParent!==null).map(b=>b.getAttribute('aria-label')||b.innerText).filter(Boolean).slice(-24)").catch(()=>[]):[]}));
  process.exitCode=1;
 } finally {
  if(socket?.readyState===WebSocket.OPEN)await call('Browser.close').catch(()=>{});
