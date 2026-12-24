@@ -9,5 +9,6 @@ assert.equal(choose([account("account_1", { lastError: "upstream_401" }), accoun
 assert.equal(choose([account("account_2", { lastError: "upstream_401" }), account("account_3")]), "account_3");
 assert.equal(choose([account("account_2", { verified_at: null }), account("account_1")]), "account_1");
 assert.equal(choose([account("account_2", { status: "revoked" })]), null);
+assert.equal(choose([account("account_2"), account("account_3"), account("account_1", { verified_at: null })]), "account_1");
 assert.equal(choose([]), null);
 console.log("ChatGPT new-writer account choice: OK");
