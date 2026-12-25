@@ -1,4 +1,4 @@
-import { isChatGptWorkModeRequest, routeToRegularChatGpt } from "./chatgpt-work-mode";
+import { CHATGPT_CHAT_ONLY_SCRIPT, isChatGptWorkModeRequest, routeToRegularChatGpt } from "./chatgpt-work-mode";
 import { readChatGptWorkModeEnabled } from "./chatgpt-work-mode.server";
 import { fetchWithNetworkRetry, networkErrorCode } from "./chatgpt-upstream-retry";
 import {
@@ -1669,6 +1669,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
         // Keep the Chat control and hide the adjacent Work control, including after hydration.
         const style = '<style>[role="group"][aria-label="Composer mode"]:has(>button+button){grid-template-columns:minmax(0,1fr);width:auto}[role="group"][aria-label="Composer mode"]>button+button{display:none!important}</style>';
         rewritten = rewritten.replace(/<head([^>]*)>/i, (head) => head + style);
+        rewritten = rewritten.replace(/<\/body>/i, (end) => CHATGPT_CHAT_ONLY_SCRIPT + end);
       }
     }
     // Remove Astra models and the Extra high / Max levels from model lists.
