@@ -460,7 +460,6 @@ export async function claimOwnedGeneratedFile(
       .from("chatgpt_conversation_owners")
       .select("user_id")
       .eq("conversation_id", conversationId)
-      .eq("provider_account_key", account)
       .maybeSingle(),
   );
   if (owner?.user_id !== userId) return false;
