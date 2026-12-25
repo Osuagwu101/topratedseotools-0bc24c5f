@@ -1,3 +1,5 @@
+import { chatGptPilotEnabled } from "./lib/chatgpt-pilot-transport.server";
+import { handlePilotVoiceConfiguration, pilotChatGptBootstrap } from "./lib/chatgpt-pilot-voice.server";
 import { handleJenniProxyRequest, isDedicatedJenniProxyRequest } from "./lib/jenni-proxy.server";
 import "./lib/error-capture";
 
@@ -123,9 +125,16 @@ export default {
         );
       }
 
+      if (chatGptPilotEnabled() && url.pathname === "/__trst/voice-config") {
+        return await handlePilotVoiceConfiguration(request);
+      }
+
       if (url.pathname === "/api/chatgpt-proxy-bootstrap") {
         if (request.method !== "GET") {
           return new Response("Method not allowed", { status: 405 });
+        }
+        if (chatGptPilotEnabled()) {
+          return await pilotChatGptBootstrap(request, dedicatedChatGPTHost ? "" : "/api/chatgpt-proxy");
         }
         return chatgptProxyBootstrapResponse(
           dedicatedChatGPTHost ? "" : "/api/chatgpt-proxy",

@@ -1,3 +1,4 @@
+import { fetchChatGptPilot } from "./chatgpt-pilot-transport.server";
 import { privateBucket } from "@/lib/private-r2-storage.server";
 import { createHash } from "node:crypto";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
@@ -98,7 +99,7 @@ export async function downloadProviderFile(
     clean.delete("content-type");
     clean.delete("content-length");
     clean.set("Accept", "*/*");
-    const response = await fetch(url, {
+    const response = await fetchChatGptPilot(url, {
       ...(firstParty ? { headers: clean } : {}),
       redirect: "manual",
       signal: AbortSignal.timeout(60000),
@@ -127,13 +128,13 @@ async function resolveBytes(ref: AttachmentRef, conversationId: string, headers:
   h.set("Accept", "application/json");
   h.delete("content-type");
   h.delete("content-length");
-  let response = await fetch("https://chatgpt.com" + path, {
+  let response = await fetchChatGptPilot("https://chatgpt.com" + path, {
     headers: h,
     redirect: "manual",
     signal: AbortSignal.timeout(30000),
   });
   if (response.status === 404 && ref.fileId)
-    response = await fetch(
+    response = await fetchChatGptPilot(
       "https://chatgpt.com/backend-api/files/download/" + encodeURIComponent(ref.fileId),
       { headers: h, redirect: "manual", signal: AbortSignal.timeout(30000) },
     );
@@ -313,7 +314,7 @@ export async function uploadAttachment(
   h.set("Content-Type", "application/json");
   h.delete("content-length");
   h.set("Accept", "application/json");
-  const created = await fetch("https://chatgpt.com/backend-api/files", {
+  const created = await fetchChatGptPilot("https://chatgpt.com/backend-api/files", {
     method: "POST",
     headers: h,
     body: JSON.stringify({
@@ -332,7 +333,7 @@ export async function uploadAttachment(
   const info = await created.json();
   if (!/^file[-_][A-Za-z0-9_-]{1,200}$/.test(info.file_id))
     throw new HistoryContextError("ChatGPT returned an unsupported upload response.");
-  const upload = await fetch(signedAssetUrl(info.upload_url), {
+  const upload = await fetchChatGptPilot(signedAssetUrl(info.upload_url), {
     method: "PUT",
     headers: { "Content-Type": ref.mime, "x-ms-blob-type": "BlockBlob" },
     body: bytes as BodyInit,
@@ -341,7 +342,7 @@ export async function uploadAttachment(
   });
   if (!upload.ok)
     throw new HistoryContextError("Could not restore a saved attachment. Retry from Saved chats.");
-  const complete = await fetch(
+  const complete = await fetchChatGptPilot(
     "https://chatgpt.com/backend-api/files/" + info.file_id + "/uploaded",
     {
       method: "POST",
@@ -468,7 +469,7 @@ export async function claimOwnedGeneratedFile(
   h.set("Accept", "application/json");
   h.delete("content-type");
   h.delete("content-length");
-  const response = await fetch("https://chatgpt.com/backend-api/conversation/" + conversationId, {
+  const response = await fetchChatGptPilot("https://chatgpt.com/backend-api/conversation/" + conversationId, {
     headers: h,
     redirect: "manual",
     signal: AbortSignal.timeout(20000),
@@ -485,7 +486,7 @@ export async function claimOwnedGeneratedFile(
     if (proven) break;
     const url = new URL("https://chatgpt.com/backend-api/conversation/" + conversationId + "/interpreter/download");
     url.search = new URLSearchParams({ message_id: ref.messageId, sandbox_path: ref.path! }).toString();
-    const resolved = await fetch(url, { headers: h, redirect: "manual", signal });
+    const resolved = await fetchChatGptPilot(url, { headers: h, redirect: "manual", signal });
     if (!resolved.ok || !resolved.headers.get("content-type")?.includes("application/json")) continue;
     const info = await resolved.json();
     proven = providerDownloadFileId(info.download_url ?? info.url) === fileId;

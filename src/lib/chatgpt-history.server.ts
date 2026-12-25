@@ -1,3 +1,4 @@
+import { fetchChatGptPilot } from "./chatgpt-pilot-transport.server";
 import {createHash,randomBytes} from 'node:crypto';
 import {supabaseAdmin} from '@/integrations/supabase/client.server';
 import {encryptChatGptSession,decryptChatGptSession} from './chatgpt-session.server';
@@ -78,7 +79,7 @@ export async function finishHistoryResume(token:string,upstreamId:string) {
 /** Fetch authoritative mapping rather than trying to interpret changing token delta formats. */
 export async function captureConversation(userId:string,account:ChatGptProviderAccount,identity:string,upstreamId:string,headers:Headers,threadId?:string,originalMessages?:any[],legacyAttachments=false,waitForAttachments=true) {
  const clean=new Headers(headers); clean.set('Accept','application/json'); clean.delete('content-type'); clean.delete('content-length');
- const response=await fetch('https://chatgpt.com/backend-api/conversation/'+upstreamId,{headers:clean,redirect:'manual',signal:AbortSignal.timeout(20000)});
+ const response=await fetchChatGptPilot('https://chatgpt.com/backend-api/conversation/'+upstreamId,{headers:clean,redirect:'manual',signal:AbortSignal.timeout(20000)});
  if(!response.ok) throw new HistoryUpstreamError(response.status);
  const snapshot=await response.json();
  const attachmentSnapshot=structuredClone(snapshot);

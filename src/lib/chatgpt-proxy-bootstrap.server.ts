@@ -4,6 +4,7 @@ export function chatgptProxyBootstrapResponse(
   proxyBase = "/api/chatgpt-proxy",
 ) {
   const proxyBaseJson = JSON.stringify(proxyBase);
+  const pilotJson = JSON.stringify(process.env.CHATGPT_BROWSER_PILOT === "1");
   const strictJson = JSON.stringify(chatGptStrictBrowserPrivacy());
   const assetHosts = JSON.stringify(
     Array.from(
@@ -24,6 +25,7 @@ export function chatgptProxyBootstrapResponse(
   const script = String.raw`(() => {
   const PROXY = ${proxyBaseJson};
   const STRICT = ${strictJson};
+  const PILOT = ${pilotJson};
   const MAIN = "https://chatgpt.com";
   const ASSET_HOSTS = new Set(${assetHosts});
 
@@ -65,6 +67,12 @@ export function chatgptProxyBootstrapResponse(
     } else {
       input = mapUrl(input);
       if (input === null) return Promise.reject(new TypeError("External connection blocked by OneClick privacy."));
+    }
+    // A mapped provider asset can request credentials:omit. The private pilot
+    // endpoint still requires its own app cookie; it is never sent upstream.
+    if (PILOT) {
+      const mappedUrl = new URL(input instanceof Request ? input.url : input, location.href);
+      if (mappedUrl.origin === location.origin) init = { ...init, credentials: "same-origin" };
     }
     return nativeFetch(input, init);
   };

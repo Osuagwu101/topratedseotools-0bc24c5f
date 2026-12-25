@@ -1,3 +1,4 @@
+import { assertChatGptPilotAccess, assertChatGptPilotConfiguration, chatGptPilotEnabled, fetchChatGptPilot } from "./chatgpt-pilot-transport.server";
 import { isChatGptWorkModeRequest, routeToRegularChatGpt } from "./chatgpt-work-mode";
 import { readChatGptWorkModeEnabled } from "./chatgpt-work-mode.server";
 import { fetchWithNetworkRetry, networkErrorCode } from "./chatgpt-upstream-retry";
@@ -480,7 +481,8 @@ export async function createChatGPTProxyLaunch(
 
   // Fail before issuing a ticket if Admin has not stored a usable session.
   if(!isChatGptProviderAccount(controls.provider_account_key))throw Error("Invalid ChatGPT account assignment.");
-  await loadEncryptedChatGPTSession(controls.provider_account_key);
+  assertChatGptPilotAccess(userId, controls.provider_account_key);
+  if (!chatGptPilotEnabled()) await loadEncryptedChatGPTSession(controls.provider_account_key);
 
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(
@@ -645,7 +647,8 @@ async function exchangeLaunchTicket(request: Request, ticket: string) {
   }
 
   try {
-    await loadEncryptedChatGPTSession(row.provider_account_key);
+    assertChatGptPilotAccess(String(row.user_id), row.provider_account_key);
+    if (!chatGptPilotEnabled()) await loadEncryptedChatGPTSession(row.provider_account_key);
   } catch {
     return unavailable(request, "GPT-01");
   }
@@ -690,7 +693,7 @@ async function exchangeLaunchTicket(request: Request, ticket: string) {
   return new Response(null, { status: 302, headers });
 }
 
-async function requireProxySession(request: Request) {
+export async function requireProxySession(request: Request) {
   const cookies = parseCookieHeader(request);
   const token = cookies.get(CHATGPT_PROXY_COOKIE);
   const deviceFingerprint = cookies.get(CHATGPT_DEVICE_COOKIE);
@@ -705,6 +708,7 @@ async function requireProxySession(request: Request) {
     .maybeSingle();
 
   if (!row || row.device_fingerprint !== deviceFingerprint) return null;
+  assertChatGptPilotAccess(String(row.user_id), row.provider_account_key);
   if (new Date(String(row.expires_at)).getTime() <= Date.now()) {
     await (supabaseAdmin as any)
       .from("chatgpt_proxy_sessions")
@@ -1006,6 +1010,7 @@ function unavailable(
 }
 
 export async function handleChatGPTProxyRequest(request: Request) {
+  assertChatGptPilotConfiguration();
   const url = new URL(request.url);
   const ticket = url.searchParams.get("ticket");
   const dedicatedProxy = isDedicatedChatGPTProxyRequest(request);
@@ -1312,14 +1317,16 @@ export async function handleChatGPTProxyRequest(request: Request) {
   let cookieHeader = "";
   let sessionSnapshot = "";
   try {
-    const encrypted = await loadEncryptedChatGPTSession(account);
-    sessionSnapshot=encrypted;
-    const plaintext = decryptChatGptSession(encrypted);
-    cookieHeader = buildChatGPTCookieHeader(
-      plaintext,
-      target.toString(),
-      !isSecondaryHost,
-    );
+    // The pilot browser owns its login. Never parse an empty export as a vault session.
+    if (!chatGptPilotEnabled()) {
+      const encrypted = await loadEncryptedChatGPTSession(account);
+      sessionSnapshot = encrypted;
+      cookieHeader = buildChatGPTCookieHeader(
+        decryptChatGptSession(encrypted),
+        target.toString(),
+        !isSecondaryHost,
+      );
+    }
   } catch {
     await recordChatGPTProxyDiagnostic(
       String(proxySession.id),
@@ -1327,7 +1334,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
     );
     return await savedConversationRead() ?? unavailable(request, chatGptReferenceForDiagnostic("session_decrypt_failed"));
   }
-  if (!isSecondaryHost && !cookieHeader) {
+  if (!chatGptPilotEnabled() && !isSecondaryHost && !cookieHeader) {
     await recordChatGPTProxyDiagnostic(
       String(proxySession.id),
       "session_cookie_missing",
@@ -1428,7 +1435,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
     // Brief network blips are retried before writers see reference GPT-04.
     upstream = await fetchWithNetworkRetry(
       () =>
-        fetch(target, {
+        fetchChatGptPilot(target, {
           method: request.method,
           headers: providerHeaders,
           body,
@@ -1446,7 +1453,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
   }
 
   try {
-    if(!isSecondaryHost)await persistRotatedChatGPTCookies(upstream,account,sessionSnapshot);
+    if(!chatGptPilotEnabled() && !isSecondaryHost)await persistRotatedChatGPTCookies(upstream,account,sessionSnapshot);
   } catch {
     return unavailable(request);
   }
@@ -1597,7 +1604,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
         if (!Array.isArray(last?.items) || last.items.length < 100 || seen() >= ownedIds.size) break;
         const nextUrl = new URL(target);
         nextUrl.searchParams.set("offset", String(pageNo * 100));
-        const next = await fetch(nextUrl, {
+        const next = await fetchChatGptPilot(nextUrl, {
           method: "GET",
           headers: providerHeaders,
           redirect: "manual",

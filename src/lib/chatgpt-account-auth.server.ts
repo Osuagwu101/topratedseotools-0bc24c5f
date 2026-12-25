@@ -1,3 +1,4 @@
+import { fetchChatGptPilot } from "./chatgpt-pilot-transport.server";
 import {createHash} from "node:crypto";
 import type {ChatGptProviderAccount} from "./chatgpt-account-policy";
 /** ChatGPT could not renew this saved login; only a fresh sign-in fixes it. */
@@ -25,7 +26,7 @@ export async function chatGptAccountSession(account:ChatGptProviderAccount,snaps
  const cached=tokens.get(key);if(cached&&cached.until>Date.now())return cached;
  const clean=new Headers(headers);clean.delete("authorization");clean.delete("chatgpt-account-id");
  clean.set("Accept","application/json");
- const response=await fetch("https://chatgpt.com/api/auth/session",{headers:clean,redirect:"manual",signal:AbortSignal.timeout(20000)});
+ const response=await fetchChatGptPilot("https://chatgpt.com/api/auth/session",{headers:clean,redirect:"manual",signal:AbortSignal.timeout(20000)});
  if(!response.ok||!(response.headers.get("content-type")??"").includes("json"))throw Error("Assigned ChatGPT account requires an Admin refresh.");
  const data=await response.json();
  if(typeof data?.accessToken!=="string"||!data.accessToken||/[\r\n]/.test(data.accessToken))throw Error("Assigned ChatGPT account has no valid access token.");
@@ -50,7 +51,7 @@ export async function verifyChatGptAccountAccess(account:ChatGptProviderAccount,
  clean.set('Accept','application/json');
  clean.set('Origin','https://chatgpt.com');
  clean.set('Referer','https://chatgpt.com/');
- const response=await fetch('https://chatgpt.com/backend-api/me',{headers:clean,redirect:'manual',signal:AbortSignal.timeout(20000)});
+ const response=await fetchChatGptPilot('https://chatgpt.com/backend-api/me',{headers:clean,redirect:'manual',signal:AbortSignal.timeout(20000)});
  if(response.status===401){await response.body?.cancel();throw new ChatGptBackendLoginRejectedError();}
  if(!response.ok||!(response.headers.get('content-type')??'').includes('json')){await response.body?.cancel();throw Error('ChatGPT chat access could not be verified. Retry the connection check.');}
  const data=await response.json();
@@ -63,7 +64,7 @@ export async function verifyChatGptAccountAccess(account:ChatGptProviderAccount,
  */
 export async function chatGptAccountIdentity(headers:Headers):Promise<string|null> {
  const clean=new Headers(headers);clean.delete('authorization');clean.delete('chatgpt-account-id');clean.set('Accept','application/json');
- const response=await fetch('https://chatgpt.com/api/auth/session',{headers:clean,redirect:'manual',signal:AbortSignal.timeout(20000)});
+ const response=await fetchChatGptPilot('https://chatgpt.com/api/auth/session',{headers:clean,redirect:'manual',signal:AbortSignal.timeout(20000)});
  if(!response.ok||!(response.headers.get('content-type')??'').includes('json')){await response.body?.cancel();return null;}
  const data=await response.json();
  return typeof data?.user?.id==='string'&&data.user.id?createHash('sha256').update('chatgpt-user:'+data.user.id).digest('hex'):null;
