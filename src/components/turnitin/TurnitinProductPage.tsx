@@ -61,7 +61,7 @@ export function TurnitinProductPage({ section }: { section: Section }) {
     queryKey: ["turnitin-session-flag"],
     queryFn: async () => {
       const { data } = await supabase.auth.getSession();
-      return { isAuthenticated: !!data.session };
+      return { isAuthenticated: !!data.session, accountId: data.session?.user.id ?? null };
     },
     staleTime: 30_000,
   });
@@ -84,7 +84,7 @@ export function TurnitinProductPage({ section }: { section: Section }) {
   useEffect(() => {
     const { data } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (event === "SIGNED_IN" || event === "SIGNED_OUT") {
-        queryClient.setQueryData(["turnitin-session-flag"], { isAuthenticated: !!nextSession });
+        queryClient.setQueryData(["turnitin-session-flag"], { isAuthenticated: !!nextSession, accountId: nextSession?.user.id ?? null });
       }
     });
     return () => data.subscription.unsubscribe();
@@ -167,6 +167,7 @@ export function TurnitinProductPage({ section }: { section: Section }) {
         ) : null}
         <TurnitinWorkspace
           isAuthenticated={session.data?.isAuthenticated ?? false}
+          accountId={session.data?.accountId ?? null}
           view={activeSection}
           onOpenSubmit={() => setSubmitOpen(true)}
         />
@@ -182,6 +183,7 @@ export function TurnitinProductPage({ section }: { section: Section }) {
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
             <TurnitinWorkspace
               isAuthenticated={session.data?.isAuthenticated ?? false}
+              accountId={session.data?.accountId ?? null}
               view="submit"
               compactSubmit
               submitButtonRef={submitButtonRef}
