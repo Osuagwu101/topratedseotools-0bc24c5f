@@ -206,6 +206,24 @@ export const getMyTurnitinUploadProvider = createServerFn({ method: "GET" })
     ? { mode: "manual" as const }
     : { mode: "default" as const, provider: await getActiveTurnitinUploadProvider(await adminClient()) });
 
+// Owner-only, display-only balance check; never used to decide upload eligibility.
+export const getMyTurnitinUpstreamBalances = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    if (!requiresTurnitinProviderChoice(context.claims.email)) throw new Error("Forbidden");
+    const admin = await adminClient();
+    const { readTurnsDetectBalance } = await import("@/lib/turnsdetect-jobs.server");
+    const [originality, turnsDetect] = await Promise.allSettled([
+      testStoredOriginalitySession(admin),
+      readTurnsDetectBalance(admin),
+    ]);
+    return {
+      accountId: context.userId,
+      originality: originality.status === "fulfilled" ? originality.value.availableSlots : null,
+      turnsDetect: turnsDetect.status === "fulfilled" ? turnsDetect.value.aiPlagCredits : null,
+    };
+  });
+
 export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) => intentInput.parse(input))
