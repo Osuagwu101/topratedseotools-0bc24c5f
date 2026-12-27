@@ -4,6 +4,7 @@ import {
   getTurnsDetectApiSubmissionStatus,
   parseTurnsDetectScores,
   submitTurnsDetectApiDocument,
+  testTurnsDetectApiConnection,
   TurnsDetectApiAcceptanceUnknown,
 } from "../src/lib/turnsdetect-api.server";
 
@@ -71,5 +72,10 @@ reply = (url) => url.endsWith("/results")
 const scored = await getTurnsDetectApiSubmissionStatus(null, "job_2");
 assert.equal(scored.similarityPercentage, 9);
 assert.equal(scored.aiScoreIsAsterisk, true);
+
+reply = () => Response.json({ balances: { ai_plag: { available: 11 }, similarity: { available: 0 } } });
+const balance = await testTurnsDetectApiConnection();
+assert.equal(balance.aiPlagCredits, 11);
+assert.equal(balance.similarityCredits, 0);
 
 console.log("TurnsDetect API adapter: submit, retry key, unclear replies, status and report links passed.");

@@ -223,14 +223,16 @@ export const getMyTurnitinUpstreamBalances = createServerFn({ method: "POST" })
     if (!requiresTurnitinProviderChoice(context.claims.email)) throw new Error("Forbidden");
     const admin = await adminClient();
     const { readTurnsDetectBalance } = await import("@/lib/turnsdetect-jobs.server");
-    const [originality, turnsDetect] = await Promise.allSettled([
+    const [originality, turnsDetect, turnsDetectApi] = await Promise.allSettled([
       testStoredOriginalitySession(admin),
       readTurnsDetectBalance(admin),
+      turnsDetectApiConfigured() ? testTurnsDetectApiConnection() : null,
     ]);
     return {
       accountId: context.userId,
       originality: originality.status === "fulfilled" ? originality.value.availableSlots : null,
       turnsDetect: turnsDetect.status === "fulfilled" ? turnsDetect.value.aiPlagCredits : null,
+      turnsDetectApi: turnsDetectApi.status === "fulfilled" ? turnsDetectApi.value?.aiPlagCredits ?? null : null,
     };
   });
 

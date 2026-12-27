@@ -1511,6 +1511,7 @@ export function TurnitinWorkspace({ isAuthenticated, accountId, view = "all", on
                       {uploadProvider.data?.mode === "manual" && uploadProvider.data.turnsDetectApiConfigured && (
                          <ProviderSelect.Item value="turnsdetect_api" className="flex cursor-pointer items-center rounded-md px-2 py-2 text-sm outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[state=checked]:font-semibold">
                            <ProviderSelect.ItemText>TurnsDetect API</ProviderSelect.ItemText>
+                           {accountId && <span className="ml-auto shrink-0 pl-3 text-right text-xs font-medium tabular-nums text-muted-foreground">{providerBalanceLabel(balanceData?.turnsDetectApi)}</span>}
                          </ProviderSelect.Item>
                        )}
                     </ProviderSelect.Viewport>

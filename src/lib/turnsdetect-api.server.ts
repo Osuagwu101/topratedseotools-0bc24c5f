@@ -43,7 +43,12 @@ export async function testTurnsDetectApiConnection() {
   if (!balance || typeof balance !== "object" || Array.isArray(balance)) {
     throw new Error("TurnsDetect API did not return a valid balance response.");
   }
-  return { expiresAt: typeof balance.key_expires_at === "string" ? balance.key_expires_at : null };
+  const count = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
+  return {
+    expiresAt: typeof balance.key_expires_at === "string" ? balance.key_expires_at : null,
+    aiPlagCredits: count(balance.balances?.ai_plag?.available),
+    similarityCredits: count(balance.balances?.similarity?.available),
+  };
 }
 
 export async function submitTurnsDetectApiDocument(
