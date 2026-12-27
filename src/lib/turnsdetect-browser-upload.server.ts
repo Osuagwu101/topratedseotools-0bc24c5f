@@ -45,7 +45,7 @@ async function withBrowser<T>(operation: (send: Send) => Promise<T>) {
     let id = 0;
     let finished = false;
     const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
-    const timer = setTimeout(() => finish(new Error("The TurnsDetect upload browser timed out.")), 120_000);
+    const timer = setTimeout(() => finish(new Error("The TurnsDetect upload browser timed out.")), 190_000);
 
     function finish(error?: Error, value?: T) {
       if (finished) return;
@@ -156,7 +156,7 @@ export async function uploadInTurnsDetectBrowser(token: string, upload: Upload):
           for (const [name, value] of Object.entries(fields)) form.set(name, value);
           const response = await fetch("/jobs", {
             method: "POST", body: form, credentials: "same-origin", redirect: "error",
-            signal: AbortSignal.timeout(90_000),
+            signal: AbortSignal.timeout(170_000),
           });
           const text = await response.text().catch(() => "");
           let data = null;
