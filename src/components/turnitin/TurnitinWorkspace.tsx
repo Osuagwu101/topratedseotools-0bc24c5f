@@ -877,8 +877,11 @@ export function TurnitinWorkspace({ isAuthenticated, accountId, view = "all", on
         handled.add(selectedFile);
         setFileProgress((current) => new Map(current).set(selectedFile, "Accepted"));
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "Could not submit this Turnitin check.";
+        const raw = error instanceof Error ? error.message : "Could not submit this Turnitin check.";
+        // A web-server timeout arrives as a whole HTML page; show plain words instead.
+        const message = /<html|gateway time-?out/i.test(raw)
+          ? "Still processing. Please do not upload this file again."
+          : raw;
         errors.push(`${selectedFile.name}: ${message}`);
         setFileProgress((current) => new Map(current).set(selectedFile, "Failed — " + message));
         // Uploaded files must be retried using their existing history job, not a new reservation.
