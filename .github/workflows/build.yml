@@ -108,6 +108,8 @@ jobs:
           node --test tests/chatgpt-session-save-ui.test.mjs
       - name: ChatGPT two-account routing
         run: bun tests/chatgpt-two-accounts.test.ts
+      - name: ChatGPT Account 1 router and app block
+        run: node --test scripts/chatgpt-account1-router/router.test.mjs
       - name: ChatGPT Admin sign-in window
         run: node --test scripts/chatgpt-signin/signin.test.mjs
       - name: Claude native Admin pilot
