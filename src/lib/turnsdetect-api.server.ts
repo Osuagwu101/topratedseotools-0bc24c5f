@@ -87,6 +87,48 @@ function submissionUrl(id: string) {
   return `${base}/submissions/${id}`;
 }
 
+// The API returns no percentages, so read them from the report's first pages.
+export function parseTurnsDetectScores(type: "ai" | "similarity", text: string) {
+  const flat = text.replace(/\s+/g, " ");
+  const match = type === "similarity"
+    ? flat.match(/(<\s?1|\d{1,3}) ?% (?:Overall Similarity|SIMILARITY INDEX)/i)
+    : flat.match(/(\*|\d{1,3}) ?% detected as AI/i);
+  if (!match) return { score: null, asterisk: false };
+  if (match[1] === "*") return { score: null, asterisk: true };
+  const score = match[1].startsWith("<") ? 0 : Number(match[1]);
+  return { score: score <= 100 ? score : null, asterisk: false };
+}
+
+async function pdfText(bytes: Uint8Array) {
+  // Load the worker in-process: its default relative path does not survive bundling.
+  const worker = await import("pdfjs-dist/legacy/build/pdf.worker.mjs" as string);
+  (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = worker;
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs" as string);
+  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), isEvalSupported: false });
+  try {
+    const doc = await task.promise;
+    let text = "";
+    for (let n = 1; n <= Math.min(4, doc.numPages); n++) {
+      const content = await (await doc.getPage(n)).getTextContent();
+      text += content.items.map((item: { str?: string }) => item.str ?? "").join(" ") + " ";
+    }
+    return text;
+  } finally {
+    await task.destroy();
+  }
+}
+
+// A report that cannot be read never blocks completion; history then says "In PDF".
+async function readScore(id: string, type: "ai" | "similarity") {
+  try {
+    return parseTurnsDetectScores(type, await pdfText(await downloadTurnsDetectApiReport(null, id, type)));
+  } catch (error) {
+    console.warn(JSON.stringify({ component: "turnsdetect-api", step: "score-unread", id, type,
+      error: error instanceof Error ? error.message : "unknown" }));
+    return { score: null, asterisk: false };
+  }
+}
+
 export async function getTurnsDetectApiSubmissionStatus(
   _admin: unknown, id: string,
 ): Promise<OriginalitySubmission> {
@@ -96,14 +138,20 @@ export async function getTurnsDetectApiSubmissionStatus(
     throw new Error("TurnsDetect API returned an unexpected job status.");
   }
   const results = job.status === "complete" ? await readJson(url + "/results") : null;
+  const hasAi = typeof results?.downloads?.ai === "string";
+  const hasSimilarity = typeof results?.downloads?.similarity === "string";
+  const [ai, similarity] = await Promise.all([
+    hasAi ? readScore(id, "ai") : null,
+    hasSimilarity ? readScore(id, "similarity") : null,
+  ]);
   return {
     id,
     status: results ? "completed" : ["cancelled", "expired"].includes(job.status) ? "failed" : job.status,
-    aiPercentage: null,
-    aiScoreIsAsterisk: false,
-    similarityPercentage: null,
-    aiReportExists: typeof results?.downloads?.ai === "string",
-    similarityReportExists: typeof results?.downloads?.similarity === "string",
+    aiPercentage: ai?.score ?? null,
+    aiScoreIsAsterisk: ai?.asterisk ?? false,
+    similarityPercentage: similarity?.score ?? null,
+    aiReportExists: hasAi,
+    similarityReportExists: hasSimilarity,
     aiUnavailableReason: typeof results?.ai_notice === "string" ? results.ai_notice.trim().slice(0, 500) || null : null,
     wordCount: null,
     submittedAt: null,
