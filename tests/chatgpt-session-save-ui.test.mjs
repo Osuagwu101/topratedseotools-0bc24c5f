@@ -29,6 +29,7 @@ async function mount(reloading=false){
  const root=createRoot(document.getElementById('root'));
  const flush=async()=>{for(let i=0;i<3;i++)await act(async()=>{await new Promise(r=>setTimeout(r,5));});};
  await act(async()=>root.render(React.createElement(QueryClientProvider,{client:qc},React.createElement(exports.ChatGptAccountsCard))));await flush();
+ assert.equal(document.getElementById('account_1-session'),null,'Account 1 has no paste box');
  const input=()=>document.getElementById('account_2-session');
  const fill=async value=>{await act(async()=>{Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set.call(input(),value);input().dispatchEvent(new window.Event('input',{bubbles:true}));});};
  const button=()=>input().parentElement.querySelector('button');
@@ -63,7 +64,7 @@ test('a failed backup preserves the pasted JSON and never reports a successful s
 });
 test('checking JSON in the form validates that candidate rather than the stored login',async()=>{
  const ui=await mount();try{
-  assert.deepEqual(ui.checks,[{account_key:'account_1'},{account_key:'account_2'}],'Opening the card verifies stored accounts');
+  assert.deepEqual(ui.checks,[{account_key:'account_2'}],'Account 1 has no stored login to verify');
   ui.checks.length=0;
   await ui.fill('fresh candidate JSON');
   const check=ui.input().parentElement.querySelectorAll('button')[1];

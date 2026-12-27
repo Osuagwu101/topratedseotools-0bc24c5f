@@ -59,8 +59,8 @@ export const adminUpdateChatGptControls = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const admin = await assertAdmin(context);
     const now = new Date().toISOString();
-    const {loadEncryptedChatGPTSession}=await import("./chatgpt-proxy.server");
-    await loadEncryptedChatGPTSession(data.provider_account_key);
+    const {loadEncryptedChatGPTSession,chatGptAccountNeedsStoredSession}=await import("./chatgpt-proxy.server");
+    if (chatGptAccountNeedsStoredSession(data.provider_account_key)) await loadEncryptedChatGPTSession(data.provider_account_key);
 
     const { error } = await admin
       .from("chatgpt_user_controls")
