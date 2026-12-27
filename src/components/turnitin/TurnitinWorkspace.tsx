@@ -2372,9 +2372,10 @@ function HistoryProviderLabel({ provider }: { provider: TurnitinJobRow["upstream
     <abbr
       title={label}
       aria-label={label}
-      className="mt-0.5 inline-block rounded bg-muted px-1.5 text-[10px] font-medium text-muted-foreground no-underline"
+      className={`mt-0.5 inline-block rounded px-1.5 text-[10px] font-medium no-underline ${
+        provider === "turnsdetect_api" ? "bg-turnitin-violet-soft text-primary" : "bg-muted text-muted-foreground"}`}
     >
-      {provider === "originality_report" ? "OR" : "TD"}
+      {provider === "originality_report" ? "OR" : provider === "turnsdetect_api" ? "TDA" : "TD"}
     </abbr>
   );
 }
