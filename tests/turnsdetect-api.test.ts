@@ -3,6 +3,7 @@ import {
   downloadTurnsDetectApiReport,
   getTurnsDetectApiSubmissionStatus,
   parseTurnsDetectScores,
+  parseTurnsDetectWordCount,
   submitTurnsDetectApiDocument,
   testTurnsDetectApiConnection,
   TurnsDetectApiAcceptanceUnknown,
@@ -67,11 +68,13 @@ function pdf(line: string) {
 reply = (url) => url.endsWith("/results")
   ? Response.json({ downloads: { ai: "/api/v1/files/job_2/ai.pdf", similarity: "/api/v1/files/job_2/sim.pdf" } })
   : url.endsWith("ai.pdf") ? pdf("*% detected as AI")
-  : url.endsWith("sim.pdf") ? pdf("9% Overall Similarity")
+  : url.endsWith("sim.pdf") ? pdf("9% Overall Similarity 3,746 Words")
   : Response.json({ id: "job_2", status: "complete" });
 const scored = await getTurnsDetectApiSubmissionStatus(null, "job_2");
 assert.equal(scored.similarityPercentage, 9);
 assert.equal(scored.aiScoreIsAsterisk, true);
+assert.equal(scored.wordCount, 3746);
+assert.equal(parseTurnsDetectWordCount("Small matches (less than 8 words)"), null);
 
 reply = () => Response.json({ balances: { ai_plag: { available: 11 }, similarity: { available: 0 } } });
 const balance = await testTurnsDetectApiConnection();

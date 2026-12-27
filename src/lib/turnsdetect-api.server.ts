@@ -93,6 +93,13 @@ function submissionUrl(id: string) {
 }
 
 // The API returns no percentages, so read them from the report's first pages.
+// Turnitin prints the document's word count in the report's details, e.g. "3,746 Words".
+export function parseTurnsDetectWordCount(text: string) {
+  const match = text.replace(/\s+/g, " ").match(/\b(\d{1,3}(?:,\d{3})+|\d+) Words\b/);
+  const words = match ? Number(match[1].replaceAll(",", "")) : 0;
+  return words > 0 ? words : null;
+}
+
 export function parseTurnsDetectScores(type: "ai" | "similarity", text: string) {
   const flat = text.replace(/\s+/g, " ");
   const match = type === "similarity"
@@ -126,11 +133,12 @@ async function pdfText(bytes: Uint8Array) {
 // A report that cannot be read never blocks completion; history then says "In PDF".
 async function readScore(id: string, type: "ai" | "similarity") {
   try {
-    return parseTurnsDetectScores(type, await pdfText(await downloadTurnsDetectApiReport(null, id, type)));
+    const text = await pdfText(await downloadTurnsDetectApiReport(null, id, type));
+    return { ...parseTurnsDetectScores(type, text), words: parseTurnsDetectWordCount(text) };
   } catch (error) {
     console.warn(JSON.stringify({ component: "turnsdetect-api", step: "score-unread", id, type,
       error: error instanceof Error ? error.message : "unknown" }));
-    return { score: null, asterisk: false };
+    return { score: null, asterisk: false, words: null };
   }
 }
 
@@ -158,7 +166,7 @@ export async function getTurnsDetectApiSubmissionStatus(
     aiReportExists: hasAi,
     similarityReportExists: hasSimilarity,
     aiUnavailableReason: typeof results?.ai_notice === "string" ? results.ai_notice.trim().slice(0, 500) || null : null,
-    wordCount: null,
+    wordCount: similarity?.words ?? ai?.words ?? null,
     submittedAt: null,
     aiCompletedAt: null,
     similarityCompletedAt: null,

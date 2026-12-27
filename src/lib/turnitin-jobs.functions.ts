@@ -910,7 +910,7 @@ async function syncOneJob(admin: any, userId: string, job: any) {
           similarity_percentage: upstream.similarityPercentage,
           ai_percentage: similarityOnly ? null : upstream.aiPercentage,
           ai_unavailable_reason: aiDisplayReason,
-          word_count: upstream.wordCount,
+          word_count: upstream.wordCount ?? job.word_count ?? null,
           failed_at: now,
           failure_code: "UPSTREAM_FAILED",
           failure_message:
@@ -1001,7 +1001,7 @@ async function syncOneJob(admin: any, userId: string, job: any) {
         similarity_percentage: upstream.similarityPercentage,
         ai_percentage: similarityOnly ? null : upstream.aiPercentage,
         ai_unavailable_reason: aiDisplayReason,
-        word_count: upstream.wordCount,
+        word_count: upstream.wordCount ?? job.word_count ?? null,
         completed_at: localStatus === "completed" ? now : null,
         upstream_last_checked_at: now,
         upstream_sync_attempts: Number(job.upstream_sync_attempts ?? 0) + 1,
