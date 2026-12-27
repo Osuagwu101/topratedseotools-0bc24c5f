@@ -517,6 +517,7 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
     }
 
     const useTurnsDetect = job.upstream_provider === "turnsdetect";
+    console.warn(JSON.stringify({ component: "turnitin-submit", step: "requested", jobId: job.id, provider: job.upstream_provider, status: job.status, claimed: !!job.turnsdetect_upload_claimed_at }));
     if (useTurnsDetect && (job.turnsdetect_upload_claimed_at || job.status !== "uploading")) {
       throw new TurnsDetectAcceptanceUnknown();
     }
@@ -532,6 +533,7 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
     const { data: sourceBlob, error: downloadError } = await (await privateBucket(admin, SOURCE_BUCKET))
       .download(job.source_storage_path);
     if (downloadError || !sourceBlob) {
+      console.warn(JSON.stringify({ component: "turnitin-submit", step: "source-unreadable", jobId: job.id, error: downloadError?.message ?? null }));
       const failure = new Error(
         downloadError?.message ?? "The uploaded document could not be read.",
       );

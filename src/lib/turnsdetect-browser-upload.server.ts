@@ -2,7 +2,7 @@ const origin = "https://turnsdetect.com";
 const chunkSize = 512 * 1024;
 
 type Upload = { filename: string; mimeType: string; bytes: Uint8Array; fields: Record<string, string> };
-type UploadResponse = { status: number; id?: string };
+type UploadResponse = { status: number; id?: string; reply?: string };
 
 export class TurnsDetectAcceptanceUnknown extends Error {
   constructor() {
@@ -94,6 +94,9 @@ type Send = <T>(method: string, params?: Record<string, unknown>, sessionId?: st
 
 export async function uploadInTurnsDetectBrowser(token: string, upload: Upload): Promise<UploadResponse> {
   let requestStarted = false;
+  const startedAt = Date.now();
+  const log = (step: string, extra: Record<string, unknown> = {}) =>
+    console.warn(JSON.stringify({ component: "turnsdetect-upload", step, file: upload.filename, size: upload.bytes.length, ms: Date.now() - startedAt, ...extra }));
   try {
     return await withBrowser(async (send) => {
       const { browserContextId } = await send<{ browserContextId: string }>("Target.createBrowserContext", {
@@ -143,7 +146,8 @@ export async function uploadInTurnsDetectBrowser(token: string, upload: Upload):
         }
         const metadata = JSON.stringify({ filename: upload.filename, mimeType: upload.mimeType, fields: upload.fields });
         requestStarted = true;
-        return await evaluateUpload<UploadResponse>(`(async () => {
+        log("sending");
+        const sent = await evaluateUpload<UploadResponse>(`(async () => {
           if (location.origin !== ${JSON.stringify(origin)}) throw new Error("Unexpected upload origin");
           const { filename, mimeType, fields } = ${metadata};
           const form = new FormData();
@@ -154,14 +158,19 @@ export async function uploadInTurnsDetectBrowser(token: string, upload: Upload):
             method: "POST", body: form, credentials: "same-origin", redirect: "error",
             signal: AbortSignal.timeout(90_000),
           });
-          const data = response.ok ? await response.json().catch(() => null) : null;
-          return { status: response.status, id: data?.id ?? data?.summary?.id };
+          const text = await response.text().catch(() => "");
+          let data = null;
+          try { data = response.ok ? JSON.parse(text) : null; } catch {}
+          return { status: response.status, id: data?.id ?? data?.summary?.id, reply: text.slice(0, 600) };
         })()`);
+        log("replied", { status: sent.status, id: sent.id, reply: sent.reply });
+        return sent;
       } finally {
         await send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
       }
     });
   } catch (error) {
+    log(requestStarted ? "failed-after-sending" : "failed-before-sending", { error: String((error as Error)?.message ?? error) });
     if (requestStarted) throw new TurnsDetectAcceptanceUnknown();
     throw error;
   }
