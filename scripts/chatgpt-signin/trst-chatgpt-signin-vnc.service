@@ -7,6 +7,7 @@ Environment=DISPLAY=:97
 Environment=XAUTHORITY=/var/lib/trst-chatgpt-pilot/.Xauthority
 ExecStart=/usr/bin/x11vnc -display :97 -auth /var/lib/trst-chatgpt-pilot/.Xauthority -listen 127.0.0.1 -localhost -rfbport 5907 -nopw -forever -shared -noxdamage
 RuntimeMaxSec=900
+SuccessExitStatus=2
 MemoryMax=96M
 MemorySwapMax=0
 CPUQuota=20%
