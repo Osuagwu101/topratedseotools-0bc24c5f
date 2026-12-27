@@ -1,0 +1,14 @@
+[Unit]
+Description=ChatGPT Account 1 Admin sign-in gate
+After=network-online.target
+[Service]
+User=ubuntu
+ExecStart=/usr/bin/node /opt/trst-chatgpt-signin/signin.mjs
+StateDirectory=trst-chatgpt-signin
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+MemoryMax=96M
+UMask=0077
+[Install]
+WantedBy=multi-user.target
