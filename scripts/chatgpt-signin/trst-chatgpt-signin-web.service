@@ -1,0 +1,11 @@
+[Unit]
+Description=ChatGPT Account 1 Admin sign-in web view
+[Service]
+User=trst-chatgpt-pilot
+Group=trst-chatgpt-pilot
+ExecStart=/usr/bin/websockify --web=/usr/share/novnc 127.0.0.1:6097 127.0.0.1:5907
+RuntimeMaxSec=900
+MemoryMax=96M
+MemorySwapMax=0
+CPUQuota=20%
+UMask=0077
