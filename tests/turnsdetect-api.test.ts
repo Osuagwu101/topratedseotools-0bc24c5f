@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import {
   downloadTurnsDetectApiReport,
   getTurnsDetectApiSubmissionStatus,
+  parseTurnsDetectScores,
   submitTurnsDetectApiDocument,
   TurnsDetectApiAcceptanceUnknown,
 } from "../src/lib/turnsdetect-api.server";
@@ -40,5 +41,35 @@ const status = await getTurnsDetectApiSubmissionStatus(null, "job_1");
 assert.equal(status.status, "completed");
 assert.equal(status.aiReportExists, true);
 await assert.rejects(downloadTurnsDetectApiReport(null, "job_1", "similarity"), /unexpected report link/);
+
+// Wording taken from a real API report.
+assert.deepEqual(parseTurnsDetectScores("similarity", "9%  Overall Similarity The combined total"), { score: 9, asterisk: false });
+assert.deepEqual(parseTurnsDetectScores("similarity", "<1% Overall Similarity"), { score: 0, asterisk: false });
+assert.deepEqual(parseTurnsDetectScores("ai", "*% detected as AI AI detection includes"), { score: null, asterisk: true });
+assert.deepEqual(parseTurnsDetectScores("ai", "45% detected as AI"), { score: 45, asterisk: false });
+assert.deepEqual(parseTurnsDetectScores("ai", "scores below the 20% threshold"), { score: null, asterisk: false });
+
+// End to end with a small real PDF, so the reader itself is exercised.
+function pdf(line: string) {
+  const stream = `BT /F1 12 Tf 20 100 Td (${line}) Tj ET`;
+  const objects = [
+    "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+    `<</Length ${stream.length}>>stream\n${stream}\nendstream`, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+  ];
+  let body = "%PDF-1.4\n";
+  const offsets = objects.map((o, i) => { const at = body.length; body += `${i + 1} 0 obj${o}endobj\n`; return at; });
+  const xref = body.length;
+  body += `xref\n0 6\n0000000000 65535 f \n${offsets.map((o) => String(o).padStart(10, "0") + " 00000 n \n").join("")}`;
+  return new Response(body + `trailer<</Size 6/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`);
+}
+reply = (url) => url.endsWith("/results")
+  ? Response.json({ downloads: { ai: "/api/v1/files/job_2/ai.pdf", similarity: "/api/v1/files/job_2/sim.pdf" } })
+  : url.endsWith("ai.pdf") ? pdf("*% detected as AI")
+  : url.endsWith("sim.pdf") ? pdf("9% Overall Similarity")
+  : Response.json({ id: "job_2", status: "complete" });
+const scored = await getTurnsDetectApiSubmissionStatus(null, "job_2");
+assert.equal(scored.similarityPercentage, 9);
+assert.equal(scored.aiScoreIsAsterisk, true);
 
 console.log("TurnsDetect API adapter: submit, retry key, unclear replies, status and report links passed.");
