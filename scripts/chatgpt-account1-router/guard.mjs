@@ -1,79 +1,62 @@
-// The four apps customers must never reach through the shared ChatGPT account.
+// What customers may not do on the shared ChatGPT account. The four apps stay linked for the owner.
+// Each of them must be set to "Always ask" in ChatGPT: customers are never able to approve.
 export const BLOCKED_CONNECTORS = {
   GitHub: 'connector_76869538009648d5b282a4bb21c3d157',
   Gmail: 'connector_2128aebfecb84f64a069897515042a44',
   Supabase: 'asdk_app_69d3e5ee6a708191baa733f7b8931995',
   'Remote Desktop Commander': 'asdk_app_6a057d268ebc81919918d37eec718425',
 };
-// Any way of naming one of them in a request: connector, plugin or account-link ids.
 const BLOCKED_IDS = [
   ...Object.values(BLOCKED_CONNECTORS),
   'plugin_connector_1p_1a69035c238881919c4190932b2df699', 'pluginrel_6ae165a2d15c8191aec341171fdce720',
   'plugin_connector_1p_95d39881713c8191931482a62d6edff9', 'pluginrel_6a90cec942d081918e277126868c0912',
   'pluginrel_3608bbc21ae08191857e318df2b244b6', 'pluginrel_84a4970e3a6c81918fdf01f6ead22c97',
 ];
-const APP_ADMIN = /\/(?:aip|connectors?|plugins?|apps|ps)(?:\/|$)/i;
+const BLOCKED_NAMES = /^(git ?hub|gmail|supabase|(remote )?desktop.?commander)$/i;
+// Areas where a customer may read but never change anything.
+const NO_CHANGES = /\/(?:aip|connectors?|plugins?|apps|ps|settings|flora)(?:\/|$)/i;
 const READ_BY_POST = /\/aip\/connectors\/(?:links\/)?list_accessible\/?$/i;
+const LISTING = /\/(?:aip|connectors?|plugins?|apps|ps)(?:\/|$)/i;
+// Every way the ChatGPT page answers an approval prompt.
+const APPROVAL_KEYS = new Set(['from_client', 'codex_mcp_elicitation_response']);
 export const MAX_INSPECT_BYTES = 8 * 1024 * 1024;
 
 const decode = url => { try { return decodeURIComponent(url); } catch { return url; } };
+const pathOf = url => decode(url).split('?')[0];
+const reading = method => ['GET', 'HEAD', 'OPTIONS'].includes(method);
 const namesBlockedApp = text => BLOCKED_IDS.some(id => text.includes(id));
 
-/** Customers may look at apps but never connect, install, change or call these. */
 export function blockedByPath(method, url) {
-  const path = decode(url);
-  if (namesBlockedApp(path)) return true;
-  return !['GET', 'HEAD', 'OPTIONS'].includes(method) && APP_ADMIN.test(path.split('?')[0]) && !READ_BY_POST.test(path.split('?')[0]);
+  const path = pathOf(url);
+  if (namesBlockedApp(decode(url))) return true;
+  // Live voice can approve actions out of sight of this server.
+  if (/\/realtime(?:\/|$)/i.test(path)) return true;
+  return !reading(method) && NO_CHANGES.test(path) && !READ_BY_POST.test(path);
 }
 export function needsBodyCheck(req) {
-  return !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && /json|text\/plain/i.test(req.headers['content-type'] ?? '');
+  if (reading(req.method)) return false;
+  const upload = /^(multipart|image|audio|video)\/|^application\/(octet-stream|pdf)/i.test(req.headers['content-type'] ?? '');
+  return !upload || /conversation/i.test(pathOf(req.url));
 }
-export const blockedByBody = buffer => namesBlockedApp(buffer.toString('utf8'));
+const hasApprovalKey = value => !!value && typeof value === 'object' &&
+  Object.entries(value).some(([key, child]) => APPROVAL_KEYS.has(key) || hasApprovalKey(child));
 
-/** True only when the signed-in account has none of the four apps linked. Unknown is false. */
-export function appsAreClear(links) {
-  if (!Array.isArray(links)) return false;
-  const ids = new Set(Object.values(BLOCKED_CONNECTORS));
-  return !links.some(l => ids.has(l?.connector_id) || /git ?hub|gmail|supabase|desktop.?commander/i.test(String(l?.name ?? '')));
-}
-
-export async function listAppLinks(cdpPort) {
-  const targets = await fetch(`http://127.0.0.1:${cdpPort}/json/list`, { signal: AbortSignal.timeout(5000) }).then(r => r.json());
-  const target = targets.find(t => t.type === 'page' && t.url.startsWith('https://chatgpt.com/'));
-  if (!target) throw Error('browser not on ChatGPT');
-  const socket = new WebSocket(target.webSocketDebuggerUrl);
-  try {
-    return await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(Error('browser timeout')), 15000);
-      const done = (fn, v) => { clearTimeout(timer); fn(v); };
-      socket.addEventListener('error', () => done(reject, Error('browser connection')), { once: true });
-      socket.addEventListener('open', () => socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: {
-        awaitPromise: true, returnByValue: true,
-        expression: `(async()=>{const s=await (await fetch('/api/auth/session',{cache:'no-store'})).json();if(!s.accessToken||s.error)throw Error('login');const r=await fetch('/backend-api/aip/connectors/links/list_accessible',{method:'POST',headers:{authorization:'Bearer '+s.accessToken,'content-type':'application/json'},body:'{"principals":[]}'});if(!r.ok)throw Error('list');const j=await r.json();return j.links.map(l=>({name:l.name,connector_id:l.connector_id}))})()`,
-      } })), { once: true });
-      socket.addEventListener('message', event => {
-        const message = JSON.parse(String(event.data));
-        if (message.id !== 1) return;
-        if (message.error || message.result?.exceptionDetails) return done(reject, Error('browser check'));
-        done(resolve, message.result.result.value);
-      });
-    });
-  } finally {
-    socket.close();
-  }
+export function blockedByBody(buffer) {
+  const text = buffer.toString('utf8');
+  let json;
+  try { json = JSON.parse(text); } catch { return namesBlockedApp(text) || [...APPROVAL_KEYS].some(k => text.includes(k)); }
+  return namesBlockedApp(JSON.stringify(json)) || hasApprovalKey(json);
 }
 
-/** Re-checks the linked apps on a timer; a stale or failed answer closes customer access. */
-export function createAppWatch({ list, clock = Date.now, maxAgeMs = 90_000, log = () => {} }) {
-  let clear = false, checkedAt = 0, previous;
-  return {
-    async refresh() {
-      try { clear = appsAreClear(await list()); checkedAt = clock(); }
-      catch { /* keep the last answer until it goes stale */ }
-      const now = this.clear();
-      if (now !== previous) log({ component: 'app-watch', customersAllowed: now });
-      previous = now;
-    },
-    clear: () => clear && clock() - checkedAt < maxAgeMs,
-  };
+export const isListing = url => LISTING.test(pathOf(url));
+const isBlockedEntry = entry => !!entry && typeof entry === 'object' && !Array.isArray(entry) &&
+  [entry, entry.plugin, entry.app, entry.connector].some(o => o && typeof o === 'object' && Object.values(o).some(v =>
+    typeof v === 'string' && (BLOCKED_IDS.includes(v) || BLOCKED_NAMES.test(v))));
+/** Removes the four apps from an app listing before a customer sees it. */
+export function hideBlockedApps(value) {
+  if (Array.isArray(value)) return value.filter(v => !isBlockedEntry(v) && !BLOCKED_IDS.includes(v)).map(hideBlockedApps);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key, child]) => !BLOCKED_IDS.includes(key) && !isBlockedEntry(child))
+    .map(([key, child]) => [key, hideBlockedApps(child)]));
 }

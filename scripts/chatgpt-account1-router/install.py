@@ -10,6 +10,11 @@ dest.mkdir(mode=0o755, exist_ok=True)
 for name in ('entry.mjs', 'router.mjs', 'guard.mjs', 'session-lookup.mjs'):
     shutil.copy(here / name, dest / name)
     os.chmod(dest / name, 0o644)
+mode = Path('/etc/trst-chatgpt-router/mode')
+mode.parent.mkdir(mode=0o755, exist_ok=True)
+if not mode.exists():
+    mode.write_text('closed\n')
+    os.chmod(mode, 0o644)
 drop = Path('/etc/systemd/system/trst-chatgpt-account-router.service.d/zz-guard.conf')
 env = '/home/ubuntu/pilots/chatgpt-account1-normal-20261224'
 drop.write_text(f'[Service]\nWorkingDirectory={dest}\nExecStart=\nExecStart=/usr/bin/node --env-file={env}/.env --env-file={env}/.runtime.env {dest}/entry.mjs\n')
