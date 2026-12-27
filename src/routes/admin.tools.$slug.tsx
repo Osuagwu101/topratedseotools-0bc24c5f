@@ -3,6 +3,7 @@ import { JenniSessionCard } from "@/components/admin/JenniSessionCard";
 import {ToolWorkspaceSetupCard} from "@/components/admin/ToolWorkspaceSetupCard";
 import {GrammarlyAccountsCard} from "@/components/admin/GrammarlyAccountsCard";
 import {ChatGptAccountsCard} from "@/components/admin/ChatGptAccountsCard";
+import {ChatGptSignInCard} from "@/components/admin/ChatGptSignInCard";
 import {ClaudeAccountsCard} from "@/components/admin/ClaudeAccountsCard";
 /**
  * Admin — per-tool management at /admin/tools/$slug.
@@ -332,6 +333,7 @@ function AdminToolPage() {
           {tab === "session" && tool.slug === "chatgpt" && (
             <div className="space-y-4">
               <ChatGptWorkModeCard />
+              <ChatGptSignInCard />
               <ChatGptAccountsCard />
             </div>
           )}

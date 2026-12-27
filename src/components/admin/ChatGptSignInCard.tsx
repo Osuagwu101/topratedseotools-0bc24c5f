@@ -60,6 +60,9 @@ export function ChatGptSignInCard() {
     else toast.error(`Window closed. ${LABEL[result.login]}.`);
   });
 
+  // Other admins are refused by the server; show them nothing.
+  if (error instanceof Error && error.message.startsWith("Only a Super Admin")) return null;
+
   return <div className="rounded-2xl border bg-card p-5">
     <h4 className="font-semibold">Account 1 browser sign-in</h4>
     <p role="status" className="my-2 text-sm">{error ? (error instanceof Error ? error.message : "Unavailable") : data ? LABEL[data.login] : "Checking…"}</p>

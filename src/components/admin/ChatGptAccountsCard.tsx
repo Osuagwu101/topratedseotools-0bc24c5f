@@ -10,7 +10,6 @@ import {
   adminVerifyChatGptAccount,
 } from "@/lib/chatgpt-session.functions";
 import { chatGptSessionSaveMessage } from "@/lib/chatgpt-session-save-message";
-import { ChatGptSignInCard } from "@/components/admin/ChatGptSignInCard";
 
 type Account = "account_1" | "account_2" | "account_3";
 export function ChatGptAccountsCard() {
@@ -102,7 +101,6 @@ export function ChatGptAccountsCard() {
   }
   return <div className="space-y-4">
     <h3 className="font-semibold">ChatGPT proxy accounts</h3>
-    {data?.can_manage ? <ChatGptSignInCard /> : null}
     {failing.length ? <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-800">
       Warning: ChatGPT is not accepting the saved login for {failing.map(([k]) => k.replace("account_", "Account ")).join(", ")}. Writers on {failing.length > 1 ? "those accounts" : "that account"} cannot use ChatGPT until you paste a fresh session and click Save / replace.
     </div> : null}
