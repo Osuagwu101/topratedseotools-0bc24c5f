@@ -58,6 +58,9 @@ jobs:
       - name: ChatGPT new-writer account choice
         run: bun tests/chatgpt-new-writer-account.test.ts
 
+      - name: ChatGPT chat-only mode
+        run: bun tests/chatgpt-chat-only.test.ts
+
       - name: ChatGPT access notice test
         run: bun tests/chatgpt-access-notice.test.ts
 
@@ -105,6 +108,10 @@ jobs:
           node --test tests/chatgpt-session-save-ui.test.mjs
       - name: ChatGPT two-account routing
         run: bun tests/chatgpt-two-accounts.test.ts
+      - name: ChatGPT Account 1 router and app block
+        run: node --test scripts/chatgpt-account1-router/router.test.mjs
+      - name: ChatGPT Admin sign-in window
+        run: node --test scripts/chatgpt-signin/signin.test.mjs
       - name: Claude native Admin pilot
         run: bun tests/claude-native-pilot.test.ts
 
@@ -158,6 +165,9 @@ jobs:
 
       - name: Turnitin Phase 3 credit foundation
         run: bun tests/turnitin-credit-foundation.test.ts
+
+      - name: TurnsDetect API adapter
+        run: bun tests/turnsdetect-api.test.ts
 
       - name: Turnitin Phase 4 workspace
         run: bun tests/turnitin-workspace.test.ts

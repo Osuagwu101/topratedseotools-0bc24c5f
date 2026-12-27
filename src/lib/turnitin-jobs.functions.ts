@@ -43,6 +43,7 @@ import {
   TurnsDetectApiAcceptanceUnknown,
   turnsDetectApiConfigured,
 } from "@/lib/turnsdetect-api.server";
+import { newPrivateSourceUpload, privateBucket } from "@/lib/private-r2-storage.server";
 
 const SOURCE_BUCKET = "turnitin-source";
 const REPORT_BUCKET = "turnitin-reports";
@@ -156,7 +157,7 @@ async function releaseReservation(
 
 async function removeSource(admin: any, path: string | null | undefined) {
   if (!path) return;
-  await admin.storage.from(SOURCE_BUCKET).remove([path]);
+  await (await privateBucket(admin, SOURCE_BUCKET)).remove([path]);
 }
 
 async function markExplicitPreAcceptanceFailure(
@@ -214,6 +215,24 @@ export const getMyTurnitinUploadProvider = createServerFn({ method: "GET" })
   .handler(async ({ context }) => requiresTurnitinProviderChoice(context.claims.email)
     ? { mode: "manual" as const, turnsDetectApiConfigured: turnsDetectApiConfigured() }
     : { mode: "default" as const, provider: await getActiveTurnitinUploadProvider(await adminClient()) });
+
+// Owner-only, display-only balance check; never used to decide upload eligibility.
+export const getMyTurnitinUpstreamBalances = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    if (!requiresTurnitinProviderChoice(context.claims.email)) throw new Error("Forbidden");
+    const admin = await adminClient();
+    const { readTurnsDetectBalance } = await import("@/lib/turnsdetect-jobs.server");
+    const [originality, turnsDetect] = await Promise.allSettled([
+      testStoredOriginalitySession(admin),
+      readTurnsDetectBalance(admin),
+    ]);
+    return {
+      accountId: context.userId,
+      originality: originality.status === "fulfilled" ? originality.value.availableSlots : null,
+      turnsDetect: turnsDetect.status === "fulfilled" ? turnsDetect.value.aiPlagCredits : null,
+    };
+  });
 
 export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -363,6 +382,8 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
     }
 
     try {
+      const uploadUrl = await newPrivateSourceUpload(sourcePath, data.sizeBytes, data.mimeType);
+      // A tab opened before the R2 update still uses the Supabase staging token.
       const { data: signed, error: signedError } = await admin.storage
         .from(SOURCE_BUCKET)
         .createSignedUploadUrl(sourcePath);
@@ -377,6 +398,7 @@ export const createTurnitinUploadIntent = createServerFn({ method: "POST" })
         bucket: SOURCE_BUCKET,
         path: sourcePath,
         token: String(signed.token),
+        uploadUrl,
       };
     } catch (error) {
       if (billing.billingMode === "prepaid") {
@@ -522,6 +544,7 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
         (previousApiClaim && Date.now() - Date.parse(previousApiClaim) < 130_000))) {
       throw new TurnsDetectApiAcceptanceUnknown();
     }
+    console.warn(JSON.stringify({ component: "turnitin-submit", step: "requested", jobId: job.id, provider: job.upstream_provider, status: job.status, claimed: !!job.turnsdetect_upload_claimed_at }));
     if (useTurnsDetect && (job.turnsdetect_upload_claimed_at || job.status !== "uploading")) {
       throw new TurnsDetectAcceptanceUnknown();
     }
@@ -542,11 +565,11 @@ export const submitTurnitinJob = createServerFn({ method: "POST" })
       }
     }
 
-    const { data: sourceBlob, error: downloadError } = await admin.storage
-      .from(SOURCE_BUCKET)
+    const { data: sourceBlob, error: downloadError } = await (await privateBucket(admin, SOURCE_BUCKET))
       .download(job.source_storage_path);
     if (downloadError || !sourceBlob) {
       if (previousApiClaim) throw new TurnsDetectApiAcceptanceUnknown();
+      console.warn(JSON.stringify({ component: "turnitin-submit", step: "source-unreadable", jobId: job.id, error: downloadError?.message ?? null }));
       const failure = new Error(
         downloadError?.message ?? "The uploaded document could not be read.",
       );
@@ -749,8 +772,7 @@ async function storeReport(
       type,
     );
     const sha256 = createHash("sha256").update(bytes).digest("hex");
-    const { error: uploadError } = await admin.storage
-      .from(REPORT_BUCKET)
+    const { error: uploadError } = await (await privateBucket(admin, REPORT_BUCKET))
       .upload(path, bytes, {
         contentType: "application/pdf",
         upsert: true,

@@ -162,7 +162,8 @@ export const applyMyTurnitinViewerFilters = createServerFn({ method: "POST" })
         .eq("report_type", "similarity").eq("status", "available").maybeSingle();
       if (lookupError || !report) throw new Error("Existing similarity PDF was not found.");
       const path = `${context.userId}/${job.id}/similarity-filtered-${Date.now()}-${randomUUID()}.pdf`;
-      const bucket = admin.storage.from("turnitin-reports");
+      const { privateBucket } = await import("@/lib/private-r2-storage.server");
+      const bucket = await privateBucket(admin, "turnitin-reports");
       const { error: uploadError } = await bucket.upload(path, bytes, {
         contentType: "application/pdf", upsert: false,
       });

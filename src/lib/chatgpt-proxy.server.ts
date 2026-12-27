@@ -1,4 +1,4 @@
-import { isChatGptWorkModeRequest, routeToRegularChatGpt } from "./chatgpt-work-mode";
+import { CHATGPT_CHAT_ONLY_SCRIPT, isChatGptWorkModeRequest, routeToRegularChatGpt } from "./chatgpt-work-mode";
 import { readChatGptWorkModeEnabled } from "./chatgpt-work-mode.server";
 import { fetchWithNetworkRetry, networkErrorCode } from "./chatgpt-upstream-retry";
 import {
@@ -328,6 +328,9 @@ async function sourceStillActive(
   return !!(data && isActiveChatGPTGrant(data));
 }
 
+/** Account 1 is signed in inside its private server browser; no session JSON is stored for it. */
+export const chatGptAccountNeedsStoredSession = (account: string) => account !== "account_1";
+
 export async function loadEncryptedChatGPTSession(account:ChatGptProviderAccount="account_1") {
   if(!isChatGptProviderAccount(account))throw Error("Invalid ChatGPT account.");
   const {data,error}=await (supabaseAdmin as any).from("chatgpt_provider_accounts")
@@ -480,7 +483,7 @@ export async function createChatGPTProxyLaunch(
 
   // Fail before issuing a ticket if Admin has not stored a usable session.
   if(!isChatGptProviderAccount(controls.provider_account_key))throw Error("Invalid ChatGPT account assignment.");
-  await loadEncryptedChatGPTSession(controls.provider_account_key);
+  if (chatGptAccountNeedsStoredSession(controls.provider_account_key)) await loadEncryptedChatGPTSession(controls.provider_account_key);
 
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(
@@ -645,7 +648,7 @@ async function exchangeLaunchTicket(request: Request, ticket: string) {
   }
 
   try {
-    await loadEncryptedChatGPTSession(row.provider_account_key);
+    if (chatGptAccountNeedsStoredSession(row.provider_account_key)) await loadEncryptedChatGPTSession(row.provider_account_key);
   } catch {
     return unavailable(request, "GPT-01");
   }
@@ -1669,6 +1672,7 @@ export async function handleChatGPTProxyRequest(request: Request) {
         // Keep the Chat control and hide the adjacent Work control, including after hydration.
         const style = '<style>[role="group"][aria-label="Composer mode"]:has(>button+button){grid-template-columns:minmax(0,1fr);width:auto}[role="group"][aria-label="Composer mode"]>button+button{display:none!important}</style>';
         rewritten = rewritten.replace(/<head([^>]*)>/i, (head) => head + style);
+        rewritten = rewritten.replace(/<\/body>/i, (end) => CHATGPT_CHAT_ONLY_SCRIPT + end);
       }
     }
     // Remove Astra models and the Extra high / Max levels from model lists.

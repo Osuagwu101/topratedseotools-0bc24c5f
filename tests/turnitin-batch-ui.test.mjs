@@ -14,7 +14,7 @@ const require = createRequire(import.meta.url);
 const source = readFileSync(new URL('../src/components/turnitin/TurnitinWorkspace.tsx', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 
-async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 'submit', jobs = [], billingMode = 'prepaid', policy, provider = 'originality_report', similarityAccount } = {}) {
+async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 'submit', jobs = [], billingMode = 'prepaid', policy, provider = 'originality_report', similarityAccount, accountId = 'test-account', upstreamBalances } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://topratedseotools.com/turnitin/submit' });
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
@@ -22,7 +22,8 @@ async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 
   const intents = [], uploads = [], submissions = [], cancellations = [], downloads = [];
   const workspace = { foundationReady: true, account: { billing_mode: billingMode }, summary: { available_credits: credits, reserved_credits: 0 }, jobs: [], postpaid: { outstanding_ngn: 0 } };
   const queryClient = { invalidateQueries: async () => {} };
-  const query = ({ queryKey }) => ({ data: queryKey[0] === 'turnitin-workspace' ? (queryKey[1] === 'history' ? { jobs, count: jobs.length } : workspace) : queryKey[0] === 'turnitin-postpaid-invoices' ? { policy } : queryKey[0] === 'turnitin-upload-provider' ? (provider === null ? { mode: 'manual' } : { mode: 'default', provider }) : queryKey[0] === 'turnitin-similarity-account' ? similarityAccount : queryKey[0] === 'turnitin-report-preferences' ? DEFAULT_TURNSDETECT_UPLOAD_SETTINGS : undefined, isPending: false });
+  const queried = [];
+  const query = ({ queryKey, enabled }) => (queried.push({ queryKey, enabled }), ({ data: queryKey[0] === 'turnitin-workspace' ? (queryKey[1] === 'history' ? { jobs, count: jobs.length } : workspace) : queryKey[0] === 'turnitin-postpaid-invoices' ? { policy } : queryKey[0] === 'turnitin-upload-provider' ? (provider === null ? { mode: 'manual' } : { mode: 'default', provider }) : queryKey[0] === 'turnitin-upstream-balances' ? upstreamBalances : queryKey[0] === 'turnitin-similarity-account' ? similarityAccount : queryKey[0] === 'turnitin-report-preferences' ? DEFAULT_TURNSDETECT_UPLOAD_SETTINGS : undefined, isPending: false }));
   const pass = ({ children }) => React.createElement(React.Fragment, null, children);
   const ui = new Proxy({}, { get: (_, name) => name.includes('Content') ? (() => null) : pass });
   const popoverState = React.createContext(null);
@@ -49,6 +50,18 @@ async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 
     '@/lib/turnitin-report-preferences': { DEFAULT_TURNSDETECT_UPLOAD_SETTINGS },
     '@/lib/turnitin-ai-score': { shouldShowOriginalityAsteriskPercent: () => false },
     '@/lib/turnitin-transfers': { TurnitinDownloadSlots, MAX_TURNITIN_BATCH_FILES },
+    '@radix-ui/react-select': (() => {
+      // Lightweight accessible select adapter for the existing JSDOM UI harness.
+      const ctx = React.createContext(null);
+      return {
+        Root: ({value, onValueChange, children, disabled}) => React.createElement(ctx.Provider, {value: {value, onValueChange, disabled}}, children),
+        Trigger: ({id, children}) => { const state = React.useContext(ctx); return React.createElement('button', {id, disabled:state.disabled, 'data-value':state.value}, children); },
+        Value: () => React.useContext(ctx).value,
+        Icon: pass, Portal: pass, Content: pass, Viewport: pass,
+        Item: ({value, children}) => { const state = React.useContext(ctx); return React.createElement('button', {'data-provider':value, onClick:()=>state.onValueChange(value)}, children); },
+        ItemText: pass,
+      };
+    })(),
     '@/components/ui/dropdown-menu': ui,
     '@/components/ui/alert-dialog': {
       AlertDialog: ({ open, children }) => open ? children : null,
@@ -73,14 +86,14 @@ async function mount({ credits = 5, failUpload, failSubmit, words = 500, view = 
   const exports = {};
   new Function('require', 'exports', compiled)(name => modules[name] ?? (name.startsWith('@/') ? {} : require(name)), exports);
   const root = createRoot(document.getElementById('root'));
-  await act(async () => root.render(React.createElement(exports.TurnitinWorkspace, { isAuthenticated: true, view })));
+  await act(async () => root.render(React.createElement(exports.TurnitinWorkspace, { isAuthenticated: true, accountId, view })));
   const select = async files => {
     const input = document.querySelector('input[type=file]');
     Object.defineProperty(input, 'files', { configurable: true, value: files });
     await act(async () => input.dispatchEvent(new window.Event('change', { bubbles: true })));
   };
   const run = () => [...document.querySelectorAll('button')].find(button => button.textContent.includes('Run Turnitin check'));
-  return { intents, uploads, submissions, cancellations, downloads, select, run, close: async () => { await act(async () => root.unmount()); dom.window.close(); } };
+  return { intents, uploads, submissions, cancellations, downloads, select, run, queried, close: async () => { await act(async () => root.unmount()); dom.window.close(); } };
 }
 const files = n => Array.from({ length: n }, (_, i) => new File(['test'], `file-${i}.pdf`, { type: 'application/pdf' }));
 
@@ -353,25 +366,38 @@ test('manual upstream selection starts at None and resets after each batch', asy
   const ui = await mount({ provider: null });
   try {
     const picker = document.querySelector('#turnitin-upstream-provider');
-    assert.equal(picker.value, '');
+    assert.equal(picker.dataset.value, 'none');
     await ui.select(files(1));
     assert(ui.run().disabled);
     assert.equal(ui.intents.length, 0);
-    await act(async () => {
-      picker.value = 'turnsdetect';
-      picker.dispatchEvent(new window.Event('change', { bubbles: true }));
-    });
+    await act(async () => document.querySelector('[data-provider="turnsdetect"]').click());
     assert(!ui.run().disabled);
     await act(async () => ui.run().click());
     assert.equal(ui.intents[0].expectedProvider, 'turnsdetect');
-    assert.equal(picker.value, '');
+    assert.equal(picker.dataset.value, 'none');
     await ui.select(files(1));
     assert(ui.run().disabled);
-    await act(async () => {
-      picker.value = 'originality_report';
-      picker.dispatchEvent(new window.Event('change', { bubbles: true }));
-    });
+    await act(async () => document.querySelector('[data-provider="originality_report"]').click());
     await act(async () => ui.run().click());
     assert.equal(ui.intents[1].expectedProvider, 'originality_report');
   } finally { await ui.close(); }
+});
+
+test('manual provider selector displays exact owner-scoped balances, including zero and unavailable', async () => {
+  const owner = await mount({provider: null, upstreamBalances: {accountId:'test-account', originality:1234, turnsDetect:0}});
+  try {
+    assert.match(document.querySelector('[data-provider="originality_report"]').textContent, /Originality.report.*1,234 checks/);
+    assert.match(document.querySelector('[data-provider="turnsdetect"]').textContent, /TurnsDetect.*0 checks/);
+    assert(owner.queried.some(q => q.queryKey[0] === 'turnitin-upstream-balances' && q.enabled));
+  } finally { await owner.close(); }
+  const unavailable = await mount({provider: null, upstreamBalances: {accountId:'different-account', originality:1234, turnsDetect:0}});
+  try {
+    assert.match(document.querySelector('[data-provider="originality_report"]').textContent, /Unavailable/);
+    assert.doesNotMatch(document.querySelector('[data-provider="originality_report"]').textContent, /1,234/);
+  } finally { await unavailable.close(); }
+  const normal = await mount({provider:'originality_report', upstreamBalances: {accountId:'test-account', originality:1234, turnsDetect:0}});
+  try {
+    assert.equal(document.querySelector('#turnitin-upstream-provider'), null);
+    assert(normal.queried.some(q => q.queryKey[0] === 'turnitin-upstream-balances' && !q.enabled));
+  } finally { await normal.close(); }
 });

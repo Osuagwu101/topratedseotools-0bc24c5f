@@ -10,7 +10,8 @@ export async function prepareTurnitinOriginalDownload(db: any, admin: any, userI
       !String(job.source_storage_path).startsWith(`${userId}/${jobId}/`))
     throw new Error("The original file is no longer available for this check.");
   const filename = String(job.original_filename || "submission").replace(/[\\/\0\r\n]/g, "_").slice(0, 255);
-  const { data: signed, error: storageError } = await admin.storage.from("turnitin-source")
+  const { privateBucket } = await import("./private-r2-storage.server.ts");
+  const { data: signed, error: storageError } = await (await privateBucket(admin, "turnitin-source"))
     .createSignedUrl(job.source_storage_path, 60, { download: filename });
   if (storageError || !signed?.signedUrl)
     throw new Error("The original file is unavailable. If your upload is still running, wait for it to finish and try again.");

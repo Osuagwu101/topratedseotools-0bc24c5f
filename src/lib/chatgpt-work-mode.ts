@@ -51,3 +51,10 @@ export function routeToRegularChatGpt(url: URL, payload?: Record<string, any>): 
   }
   return changed;
 }
+
+/**
+ * ChatGPT can open with Work already selected, and hiding the Work button does
+ * not change the selection. While Work is off, press Chat whenever Work is on.
+ * The timer also covers hydration, keyboard shortcuts and later page changes.
+ */
+export const CHATGPT_CHAT_ONLY_SCRIPT = `<script>(()=>{const pick=()=>{const group=document.querySelector('[role="group"][aria-label="Composer mode"]');if(!group)return;const [chat,work]=group.querySelectorAll(':scope>button');if(work&&work.getAttribute('aria-pressed')==='true')chat.click()};setInterval(pick,300)})();</script>`;

@@ -19,6 +19,7 @@ async function adminContext(context: any) {
 
 async function buildDeps(db: any, actorId: string) {
   const { getTurnsDetectSubmissionStatus } = await import("@/lib/turnsdetect-jobs.server");
+  const { getTurnsDetectApiSubmissionStatus } = await import("@/lib/turnsdetect-api.server");
   const { getOriginalitySubmissionStatus } = await import("@/lib/turnitin-originality.server");
   const { data: acct } = await db.from("admin_accounts").select("account_email").eq("user_id", actorId).maybeSingle();
   return {
@@ -35,7 +36,9 @@ async function buildDeps(db: any, actorId: string) {
       try {
         const getStatus = job.upstream_provider === "turnsdetect"
           ? getTurnsDetectSubmissionStatus
-          : getOriginalitySubmissionStatus;
+          : job.upstream_provider === "turnsdetect_api"
+            ? getTurnsDetectApiSubmissionStatus
+            : getOriginalitySubmissionStatus;
         const s = await getStatus(db, String(job.upstream_submission_id));
         return s ? { kind: "found" as const, upstreamStatus: s.status } : { kind: "not_found" as const };
       } catch (e: any) {

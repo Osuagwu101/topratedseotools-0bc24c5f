@@ -4,6 +4,7 @@ import { JenniSessionCard } from "@/components/admin/JenniSessionCard";
 import {ToolWorkspaceSetupCard} from "@/components/admin/ToolWorkspaceSetupCard";
 import {GrammarlyAccountsCard} from "@/components/admin/GrammarlyAccountsCard";
 import {ChatGptAccountsCard} from "@/components/admin/ChatGptAccountsCard";
+import {ChatGptSignInCard} from "@/components/admin/ChatGptSignInCard";
 import {ClaudeAccountsCard} from "@/components/admin/ClaudeAccountsCard";
 /**
  * Admin — per-tool management at /admin/tools/$slug.
@@ -333,6 +334,7 @@ function AdminToolPage() {
           {tab === "session" && tool.slug === "chatgpt" && (
             <div className="space-y-4">
               <ChatGptWorkModeCard />
+              <ChatGptSignInCard />
               <ChatGptAccountsCard />
             </div>
           )}
@@ -747,7 +749,7 @@ function TurnitinRoutingCard() {
           : balances.data?.turnsDetectApi && "error" in balances.data.turnsDetectApi
             ? `TurnsDetect API connection failed. ${balances.data.turnsDetectApi.error}`
             : balances.data?.turnsDetectApi
-              ? `TurnsDetect API connected${balances.data.turnsDetectApi.expiresAt ? ` · key expires ${new Date(balances.data.turnsDetectApi.expiresAt).toLocaleString()}` : ""}.`
+              ? `TurnsDetect API connected${"expiresAt" in balances.data.turnsDetectApi && balances.data.turnsDetectApi.expiresAt ? ` · key expires ${new Date(balances.data.turnsDetectApi.expiresAt).toLocaleString()}` : ""}.`
               : "Checking TurnsDetect API connection…"}
       </p>
       <dl className="grid gap-2 rounded-lg border p-3 text-sm sm:grid-cols-3">

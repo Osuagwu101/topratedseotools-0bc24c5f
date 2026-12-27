@@ -59,8 +59,8 @@ export const adminUpdateChatGptControls = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const admin = await assertAdmin(context);
     const now = new Date().toISOString();
-    const {loadEncryptedChatGPTSession}=await import("./chatgpt-proxy.server");
-    await loadEncryptedChatGPTSession(data.provider_account_key);
+    const {loadEncryptedChatGPTSession,chatGptAccountNeedsStoredSession}=await import("./chatgpt-proxy.server");
+    if (chatGptAccountNeedsStoredSession(data.provider_account_key)) await loadEncryptedChatGPTSession(data.provider_account_key);
 
     const { error } = await admin
       .from("chatgpt_user_controls")
@@ -171,11 +171,12 @@ export const adminGrantChatGptProject = createServerFn({ method: "POST" })
     const { data: existing, error: readError } = await admin
       .from("chatgpt_project_grants")
       .select("user_id")
-      .eq("provider_account_key", data.provider_account_key)
       .eq("project_id", projectId)
+      .neq("user_id", data.userId)
+      .limit(1)
       .maybeSingle();
     if (readError) throw new Error(readError.message);
-    if (existing && String(existing.user_id) !== data.userId) {
+    if (existing) {
       throw new Error("This project is already granted to another writer. Remove that grant first.");
     }
 

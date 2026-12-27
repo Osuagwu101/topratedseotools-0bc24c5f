@@ -334,23 +334,26 @@ export function filterServerRenderedHistory(html: string, owned: Owned, projects
 }
 
 // --------------------------------------------------------- ownership store
+// Accounts 1, 2 and 3 are the same upstream ChatGPT login, so ownership is read
+// across all of them: moving a writer between accounts keeps their chats and
+// projects. Every lookup is still limited to the writer who owns the record.
 
 export async function ownerOfConversation(conversationId:string,account:import("./chatgpt-account-policy").ChatGptProviderAccount="account_1"):Promise<string|null>{
  const {data,error}=await (supabaseAdmin as any).from("chatgpt_conversation_owners").select("user_id")
- .eq("provider_account_key",account).eq("conversation_id",conversationId.toLowerCase()).maybeSingle();
+ .eq("conversation_id",conversationId.toLowerCase()).maybeSingle();
  if(error)throw Error("Could not verify conversation ownership.");
  return data?.user_id?String(data.user_id):null;
 }
 export async function ownedConversationIds(userId:string,account:import("./chatgpt-account-policy").ChatGptProviderAccount="account_1"):Promise<Set<string>>{
  const {data,error}=await (supabaseAdmin as any).from("chatgpt_conversation_owners").select("conversation_id")
- .eq("provider_account_key",account).eq("user_id",userId).order("created_at",{ascending:false}).limit(5000);
+ .eq("user_id",userId).order("created_at",{ascending:false}).limit(5000);
  if(error)throw Error("Could not load private history.");
  return new Set((data??[]).map((row:any)=>String(row.conversation_id).toLowerCase()));
 }
 export async function claimConversation(conversationId:string,userId:string,account:import("./chatgpt-account-policy").ChatGptProviderAccount="account_1"){
  const {error}=await (supabaseAdmin as any).from("chatgpt_conversation_owners").upsert(
  {provider_account_key:account,conversation_id:conversationId.toLowerCase(),user_id:userId},
- {onConflict:"provider_account_key,conversation_id",ignoreDuplicates:true});
+ {onConflict:"conversation_id",ignoreDuplicates:true});
  if(error)throw Error("Could not record conversation ownership.");
  return (await ownerOfConversation(conversationId,account))===userId;
 }
@@ -376,7 +379,7 @@ export async function projectGrants(account: import("./chatgpt-account-policy").
   const hit = grantCache.get(account);
   if (hit && Date.now() - hit.at < 15_000) return hit.rows;
   const { data, error } = await (supabaseAdmin as any).from("chatgpt_project_grants")
-    .select("project_id,user_id").eq("provider_account_key", account).limit(1000);
+    .select("project_id,user_id").limit(1000);
   if (error) throw Error("Could not load project access.");
   const rows = (data ?? []).map((r: any) => ({ project_id: String(r.project_id).toLowerCase(), user_id: String(r.user_id) }));
   grantCache.set(account, { at: Date.now(), rows });
@@ -387,7 +390,7 @@ export async function projectGrants(account: import("./chatgpt-account-policy").
 export async function projectConversationIds(projectIds: Set<string>, account: import("./chatgpt-account-policy").ChatGptProviderAccount = "account_1"): Promise<Set<string>> {
   if (!projectIds.size) return new Set();
   const { data, error } = await (supabaseAdmin as any).from("chatgpt_project_conversations")
-    .select("conversation_id").eq("provider_account_key", account).in("project_id", [...projectIds]).limit(5000);
+    .select("conversation_id").in("project_id", [...projectIds]).limit(5000);
   if (error) throw Error("Could not load project chats.");
   return new Set((data ?? []).map((r: any) => String(r.conversation_id).toLowerCase()));
 }
@@ -395,7 +398,7 @@ export async function projectConversationIds(projectIds: Set<string>, account: i
 /** Project a chat is known to belong to, if any. */
 export async function projectOfConversation(conversationId: string, account: import("./chatgpt-account-policy").ChatGptProviderAccount = "account_1"): Promise<string | null> {
   const { data, error } = await (supabaseAdmin as any).from("chatgpt_project_conversations")
-    .select("project_id").eq("provider_account_key", account).eq("conversation_id", conversationId.toLowerCase()).maybeSingle();
+    .select("project_id").eq("conversation_id", conversationId.toLowerCase()).limit(1).maybeSingle();
   if (error) throw Error("Could not verify project chat.");
   return data?.project_id ? String(data.project_id).toLowerCase() : null;
 }

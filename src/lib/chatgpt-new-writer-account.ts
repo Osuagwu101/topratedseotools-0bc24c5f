@@ -1,11 +1,10 @@
 /**
- * Picks the ChatGPT account for a writer who has none yet. The database default
- * is Account 1, so without this every new customer lands there even when its
- * saved login has stopped working (reference GPT-01).
+ * Picks the ChatGPT account for a writer who has none yet. Account 1 comes
+ * first; the others are used only if its saved login has stopped working.
  */
 import type { ChatGptProviderAccount } from "./chatgpt-account-policy";
 
-const PREFERENCE: ChatGptProviderAccount[] = ["account_2", "account_3", "account_1"];
+const PREFERENCE: ChatGptProviderAccount[] = ["account_1", "account_2", "account_3"];
 
 export interface ChatGptAccountState {
   account_key: string;

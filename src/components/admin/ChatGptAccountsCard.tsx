@@ -35,7 +35,7 @@ export function ChatGptAccountsCard() {
   const checked = useRef(false);
   useEffect(() => {
     if (checked.current || !data?.can_manage) return;
-    const stored = data.accounts.filter(a => a.configured).map(a => a.account_key as Account);
+    const stored = data.accounts.filter(a => a.account_key !== "account_1" && a.configured).map(a => a.account_key as Account);
     if (!stored.length) return;
     checked.current = true;
     void (async () => {
@@ -104,8 +104,8 @@ export function ChatGptAccountsCard() {
     {failing.length ? <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-800">
       Warning: ChatGPT is not accepting the saved login for {failing.map(([k]) => k.replace("account_", "Account ")).join(", ")}. Writers on {failing.length > 1 ? "those accounts" : "that account"} cannot use ChatGPT until you paste a fresh session and click Save / replace.
     </div> : null}
-    <p className="text-sm text-muted-foreground">Save each account's authorised session separately. Verify Account 2 and Account 3 before assigning writers. Refreshing or revoking one account affects its own launches. Sessions are encrypted and never displayed after saving.</p>
-    {error ? <p role="alert">Could not load ChatGPT accounts.</p> : <div className="grid gap-4 lg:grid-cols-3">{data?.accounts.map(a => {
+    <p className="text-sm text-muted-foreground">Account 1 uses the browser sign-in above. Save each other account's authorised session separately. Verify Account 2 and Account 3 before assigning writers. Refreshing or revoking one account affects its own launches. Sessions are encrypted and never displayed after saving.</p>
+    {error ? <p role="alert">Could not load ChatGPT accounts.</p> : <div className="grid gap-4 lg:grid-cols-3">{data?.accounts.filter(a => a.account_key !== "account_1").map(a => {
       const account = a.account_key as Account;
       const saving = activeOperation?.account_key === account;
       return <div key={account} className="rounded-2xl border bg-card p-5">

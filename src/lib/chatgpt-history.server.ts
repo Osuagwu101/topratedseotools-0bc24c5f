@@ -31,7 +31,7 @@ export async function historyLink(userId:string,upstreamId:string,identity:strin
 }
 export async function saveSnapshot(userId:string,account:ChatGptProviderAccount,identity:string,upstreamId:string,snapshot:HistorySnapshot,threadId=upstreamId) {
  if(!isHistoryId(upstreamId)||!isHistoryId(threadId)||!validSnapshot(snapshot,upstreamId)) throw Error('Invalid conversation snapshot.');
- const {data:owner,error:ownerError}=await db().from('chatgpt_conversation_owners').select('user_id').eq('conversation_id',upstreamId).eq('provider_account_key',account).maybeSingle(); fail(ownerError);
+ const {data:owner,error:ownerError}=await db().from('chatgpt_conversation_owners').select('user_id').eq('conversation_id',upstreamId).maybeSingle(); fail(ownerError);
  if(owner?.user_id!==userId) throw Error('Conversation ownership mismatch.');
  for(let retry=0;retry<4;retry++) {
   const old = await savedThread(userId,threadId);

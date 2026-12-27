@@ -1,6 +1,7 @@
 import type { TurnitinProvider } from "@/lib/turnitin-check-type";
 import { Popover, PopoverArrow, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Link } from "@tanstack/react-router";
+import * as ProviderSelect from "@radix-ui/react-select";
 import { TurnitinDownloadSlots, MAX_TURNITIN_BATCH_FILES } from "@/lib/turnitin-transfers";
 import { downloadTurnitinFile } from "@/lib/turnitin-file-download";
 import { trackPurchase } from "@/lib/marketing/track";
@@ -44,6 +45,7 @@ import {
   cancelTurnitinUpload,
   createTurnitinUploadIntent,
   getMyTurnitinUploadProvider,
+  getMyTurnitinUpstreamBalances,
   submitTurnitinJob,
   syncMyTurnitinJobs,
 } from "@/lib/turnitin-jobs.functions";
@@ -149,6 +151,7 @@ export type TurnitinWorkspaceView = "overview" | "submit" | "buy" | "history" | 
 
 type Props = {
   isAuthenticated: boolean;
+  accountId?: string | null;
   view?: TurnitinWorkspaceView;
   onOpenSubmit?: () => void;
   onSubmitSuccess?: () => void;
@@ -164,7 +167,7 @@ const TURNITIN_VIEW_PATH: Record<Exclude<TurnitinWorkspaceView, "all">, string> 
   history: "/turnitin/history",
 };
 
-export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit, onSubmitSuccess, compactSubmit = false, submitButtonRef, onSubmitStateChange }: Props) {
+export function TurnitinWorkspace({ isAuthenticated, accountId, view = "all", onOpenSubmit, onSubmitSuccess, compactSubmit = false, submitButtonRef, onSubmitStateChange }: Props) {
   const qc = useQueryClient();
   const [quantity, setQuantity] = useState(1);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -230,7 +233,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
 
   const canConfigureUpload = isAuthenticated && (view === "submit" || view === "all");
   const uploadProvider = useQuery({
-    queryKey: ["turnitin-upload-provider"],
+    queryKey: ["turnitin-upload-provider", accountId],
     queryFn: async ({ signal }) => {
       const response = await getMyTurnitinUploadProvider({
         signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
@@ -246,6 +249,23 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   });
   const [selectedProvider, setSelectedProvider] = useState<TurnitinProvider>();
   const requiresProviderChoice = uploadProvider.data?.mode === "manual";
+  const upstreamBalances = useQuery({
+    queryKey: ["turnitin-upstream-balances", accountId],
+    queryFn: ({ signal }) => getMyTurnitinUpstreamBalances({ signal }),
+    enabled: canConfigureUpload && requiresProviderChoice && !!accountId,
+    refetchOnMount: "always",
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
+    retry: false,
+    gcTime: 0,
+  });
+  // Even a cached response must match the current authenticated account.
+  const balanceData = accountId && upstreamBalances.data?.accountId === accountId && !upstreamBalances.isError
+    ? upstreamBalances.data : undefined;
+  const providerBalanceLabel = (value: number | null | undefined) => {
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value.toLocaleString("en-NG") + " checks";
+    return upstreamBalances.isFetching && !balanceData ? "Loading…" : "Unavailable";
+  };
   const standardProvider = uploadProvider.data?.mode === "default" ? uploadProvider.data.provider : selectedProvider;
   const showSimilarityBalance = view === "all" || view === "overview";
   const similarityAccount = useQuery({
@@ -274,7 +294,8 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
   });
   useEffect(() => {
     if (!provider || settingsProvider === provider || submitting) return;
-    const p = provider !== "originality_report" ? DEFAULT_TURNSDETECT_UPLOAD_SETTINGS : reportPreferences.data;
+    const p = provider === "turnsdetect" ? DEFAULT_TURNSDETECT_UPLOAD_SETTINGS
+      : provider === "turnsdetect_api" ? DEFAULT_TURNSDETECT_UPLOAD_SETTINGS : reportPreferences.data;
     if (!p) return;
     setReportView(p.reportView);
     setExcludeBibliography(p.excludeBibliography);
@@ -835,14 +856,21 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
           },
         });
 
-        const { error: uploadError } = await supabase.storage
-          .from(intent.bucket)
-          .uploadToSignedUrl(intent.path, intent.token, selectedFile, {
-            contentType: mimeForFile(selectedFile),
+        if (intent.uploadUrl) {
+          const uploaded = await fetch(intent.uploadUrl, {
+            method: "PUT",
+            body: selectedFile,
+            credentials: "omit",
+            referrerPolicy: "no-referrer",
           });
-
-        if (uploadError) {
-          throw new Error(`Private document upload failed: ${uploadError.message}`);
+          if (!uploaded.ok) throw new Error(`Private document upload failed (HTTP ${uploaded.status}).`);
+        } else {
+          const { error: uploadError } = await supabase.storage
+            .from(intent.bucket)
+            .uploadToSignedUrl(intent.path, intent.token, selectedFile, {
+              contentType: mimeForFile(selectedFile),
+            });
+          if (uploadError) throw new Error(`Private document upload failed: ${uploadError.message}`);
         }
         sourceUploaded = true;
 
@@ -851,8 +879,11 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
         handled.add(selectedFile);
         setFileProgress((current) => new Map(current).set(selectedFile, "Accepted"));
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "Could not submit this Turnitin check.";
+        const raw = error instanceof Error ? error.message : "Could not submit this Turnitin check.";
+        // A web-server timeout arrives as a whole HTML page; show plain words instead.
+        const message = /<html|gateway time-?out/i.test(raw)
+          ? "Still processing. Please do not upload this file again."
+          : raw;
         errors.push(`${selectedFile.name}: ${message}`);
         setFileProgress((current) => new Map(current).set(selectedFile, "Failed — " + message));
         // Uploaded files must be retried using their existing history job, not a new reservation.
@@ -878,6 +909,7 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["turnitin-workspace"] }),
       qc.invalidateQueries({ queryKey: ["turnitin-upload-provider"] }),
+      qc.invalidateQueries({ queryKey: ["turnitin-upstream-balances", accountId] }),
       qc.invalidateQueries({ queryKey: ["turnitin-similarity-account"] }),
     ]);
     const remaining = selectedFiles.filter((file) => !handled.has(file));
@@ -1443,27 +1475,48 @@ export function TurnitinWorkspace({ isAuthenticated, view = "all", onOpenSubmit,
           {requiresProviderChoice && !similarityOnlySelected && (
             <div className="mt-4">
               <label htmlFor="turnitin-upstream-provider" className="text-sm font-semibold">Upstream provider</label>
-              <select
-                id="turnitin-upstream-provider"
+              <ProviderSelect.Root
                 required
                 disabled={submitting || overLimitConfirmOpen}
-                value={selectedProvider ?? ""}
-                onChange={(event) => {
-                  const value = event.target.value;
+                value={selectedProvider ?? "none"}
+                onValueChange={(value) => {
                   setSelectedProvider(value === "originality_report" || value === "turnsdetect" || value === "turnsdetect_api" ? value : undefined);
                   setSettingsProvider(undefined);
                   setCheckType("ai_similarity");
                   setSubmitError(null);
                 }}
-                className="mt-1.5 block w-full rounded-lg border border-input bg-background px-3 py-2 text-sm"
               >
-                <option value="">None · select a provider</option>
-                <option value="originality_report">Originality.report</option>
-                <option value="turnsdetect">TurnsDetect</option>
-                {uploadProvider.data?.mode === "manual" && uploadProvider.data.turnsDetectApiConfigured && (
-                  <option value="turnsdetect_api">TurnsDetect API</option>
-                )}
-              </select>
+                <ProviderSelect.Trigger id="turnitin-upstream-provider"
+                  className="mt-1.5 flex w-full items-center justify-between rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-50">
+                  <ProviderSelect.Value />
+                  <ProviderSelect.Icon asChild><ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" /></ProviderSelect.Icon>
+                </ProviderSelect.Trigger>
+                <ProviderSelect.Portal>
+                  <ProviderSelect.Content position="popper" sideOffset={4}
+                    className="z-[100] min-w-[var(--radix-select-trigger-width)] max-h-[var(--radix-select-content-available-height)] overflow-y-auto rounded-lg border bg-popover text-popover-foreground shadow-md">
+                    <ProviderSelect.Viewport className="p-1">
+                      <ProviderSelect.Item value="none" className="flex cursor-pointer items-center rounded-md px-2 py-2 text-sm outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground">
+                        <ProviderSelect.ItemText>None · select a provider</ProviderSelect.ItemText>
+                      </ProviderSelect.Item>
+                      {([
+                        { value: "originality_report", label: "Originality.report", balance: balanceData?.originality },
+                        { value: "turnsdetect", label: "TurnsDetect", balance: balanceData?.turnsDetect },
+                      ] as const).map(({ value, label, balance }) => (
+                        <ProviderSelect.Item key={value} value={value}
+                          className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-2 text-sm outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[state=checked]:font-semibold">
+                          <ProviderSelect.ItemText>{label}</ProviderSelect.ItemText>
+                          {accountId && <span className="shrink-0 text-right text-xs font-medium tabular-nums text-muted-foreground">{providerBalanceLabel(balance)}</span>}
+                        </ProviderSelect.Item>
+                      ))}
+                      {uploadProvider.data?.mode === "manual" && uploadProvider.data.turnsDetectApiConfigured && (
+                         <ProviderSelect.Item value="turnsdetect_api" className="flex cursor-pointer items-center rounded-md px-2 py-2 text-sm outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[state=checked]:font-semibold">
+                           <ProviderSelect.ItemText>TurnsDetect API</ProviderSelect.ItemText>
+                         </ProviderSelect.Item>
+                       )}
+                    </ProviderSelect.Viewport>
+                  </ProviderSelect.Content>
+                </ProviderSelect.Portal>
+              </ProviderSelect.Root>
             </div>
           )}
 
@@ -2309,6 +2362,22 @@ function LongFileAiUnavailable() {
   );
 }
 
+function HistoryProviderLabel({ provider }: { provider: TurnitinJobRow["upstream_provider"] }) {
+  const label = provider === "originality_report" ? "Originality.report"
+    : provider === "turnsdetect_api" ? "TurnsDetect API"
+    : provider === "turnsdetect" ? "TurnsDetect" : null;
+  if (!label) return null;
+  return (
+    <abbr
+      title={label}
+      aria-label={label}
+      className="mt-0.5 inline-block rounded bg-muted px-1.5 text-[10px] font-medium text-muted-foreground no-underline"
+    >
+      {provider === "originality_report" ? "OR" : "TD"}
+    </abbr>
+  );
+}
+
 function HistoryRow({
   job, downloadingReport, onDownload, downloadingOriginal, onDownloadOriginal, retryingJob, onRetry, onDelete,
 }: {
@@ -2338,6 +2407,7 @@ function HistoryRow({
         <div className="break-words font-medium" title={job.display_name || job.original_filename}>
           {job.display_name || job.original_filename}
         </div>
+        <HistoryProviderLabel provider={job.upstream_provider} />
         {job.word_count != null ? (
           <div className="mt-0.5 text-[11px] text-muted-foreground">{job.word_count.toLocaleString()} words</div>
         ) : null}
@@ -2357,11 +2427,11 @@ function HistoryRow({
               value={job.ai_percentage}
               inPdf={job.upstream_provider === "turnsdetect_api" && ai?.status === "available"}
               unavailable={job.ai_unavailable_reason}
-              asterisk={job.upstream_provider !== "turnsdetect_api" && shouldShowOriginalityAsteriskPercent({
+              asterisk={shouldShowOriginalityAsteriskPercent({
                 aiPercentage: job.ai_percentage,
                 aiUnavailableReason: job.ai_unavailable_reason,
                 jobStatus: job.status,
-                aiReportAvailable: ai?.status === "available",
+                aiReportAvailable: job.upstream_provider !== "turnsdetect_api" && ai?.status === "available",
               })}
             />}
             <ReportButton report={ai} label="Download" downloadingReport={downloadingReport} onDownload={onDownload} />
@@ -2433,6 +2503,7 @@ function HistoryCard({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="break-words text-sm font-medium">{job.display_name || job.original_filename}</div>
+          <HistoryProviderLabel provider={job.upstream_provider} />
           {job.word_count != null ? (
             <div className="text-[11px] text-muted-foreground">{job.word_count.toLocaleString()} words</div>
           ) : null}
@@ -2465,11 +2536,11 @@ function HistoryCard({
               value={job.ai_percentage}
               inPdf={job.upstream_provider === "turnsdetect_api" && ai?.status === "available"}
               unavailable={job.ai_unavailable_reason}
-              asterisk={job.upstream_provider !== "turnsdetect_api" && shouldShowOriginalityAsteriskPercent({
+              asterisk={shouldShowOriginalityAsteriskPercent({
                 aiPercentage: job.ai_percentage,
                 aiUnavailableReason: job.ai_unavailable_reason,
                 jobStatus: job.status,
-                aiReportAvailable: ai?.status === "available",
+                aiReportAvailable: job.upstream_provider !== "turnsdetect_api" && ai?.status === "available",
               })}
             />}
             <ReportButton report={ai} label="Download" downloadingReport={downloadingReport} onDownload={onDownload} />

@@ -1,3 +1,4 @@
+import { privateBucket } from "@/lib/private-r2-storage.server";
 import { createHash } from "node:crypto";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { encryptChatGptSession, decryptChatGptSession } from "./chatgpt-session.server";
@@ -222,7 +223,7 @@ export async function captureAttachments(
         }),
       );
       check(
-        await db().storage.from(BUCKET).upload(storageKey, Buffer.from(encrypted), {
+        await (await privateBucket(db(), BUCKET)).upload(storageKey, Buffer.from(encrypted), {
           contentType: "application/json",
           upsert: true,
         }),
@@ -282,7 +283,7 @@ export async function readAttachment(userId: string, threadId: string, id: strin
   const ref = descriptor(row, userId, threadId),
     expected = userId + "/" + threadId + "/" + id + ".json";
   if (row.storage_key !== expected) throw Error("Invalid attachment location.");
-  const blob = check(await db().storage.from(BUCKET).download(expected));
+  const blob = check(await (await privateBucket(db(), BUCKET)).download(expected));
   const e = JSON.parse(decryptChatGptSession(await blob.text()));
   if (
     e.kind !== "chatgpt-attachment-bytes-v1" ||
@@ -459,7 +460,6 @@ export async function claimOwnedGeneratedFile(
       .from("chatgpt_conversation_owners")
       .select("user_id")
       .eq("conversation_id", conversationId)
-      .eq("provider_account_key", account)
       .maybeSingle(),
   );
   if (owner?.user_id !== userId) return false;
